@@ -1,6 +1,6 @@
 # Assistant Sandbox
 
-Assistant Sandbox 启动独立的 Linux 客体，默认使用 Debian 13（trixie）与 glibc。当前可运行的 CLI 是 Linux amd64。它随二进制携带用户态 Linux 内核和基础镜像，以普通用户启动。
+Assistant Sandbox 启动独立的 Linux 客体，默认使用 Debian 13（trixie）与 glibc。Linux amd64 默认使用 UML。Windows amd64 使用软件模拟的 QEMU TCG，构建产物包含 Linux 客体内核、Debian 镜像和 QEMU 运行文件。
 
 ## 快速开始
 
@@ -14,7 +14,7 @@ make build
 
 默认进入 Bash，也可用 `--shell sh`。基础环境包含 Python（pip、venv 和开发头文件）、Node.js 与 npm，以及 GCC、G++、Make、pkg-config、TinyCC、Git、curl、SSH 客户端和 `ps`、`top` 等常用工具。用 `--no-pty --session` 从标准输入执行连续命令。
 
-`exec` 在同一客体内并发执行最多八段 Bash 脚本。每段脚本单独流式输出，多段脚本的输出带命令编号。
+`exec` 在同一客体内并发执行最多八段 Bash 脚本。每段脚本单独流式输出，多段脚本的输出带命令编号。单条命令的 stdout 或 stderr 超过 64 KiB 时，`exec` 返回失败状态。
 
 ```sh
 ./assistant-sandbox exec --dir "$PWD" 'sleep 1; echo first' 'python3 --version'
@@ -22,9 +22,23 @@ make build
 
 `--work` 提供共享同一个工作区的 Shell 和 Linux 桌面，可接收 Responses API 的 Shell 与 Computer Use 调用。 [Work 会话](docs/runtime/work.md)
 
+## 桌面和 Nano
+
+```sh
+./assistant-sandbox desktop
+./assistant-sandbox nano
+./assistant-sandbox nano -c 'printf "hello\n" > notes.txt; cat notes.txt'
+```
+
+`desktop` 启动真实 Debian 图形会话，并打印可操作的本地浏览器地址。页面支持点击、拖动、滚动和键盘输入。核心的桌面入口提供屏幕和输入事件。Responses 工具调用由客体代理中的适配器处理。
+
+Nano 为 Windows、macOS、Linux 和 Web 提供 Bash 兼容解释器、内置命令和虚拟文件系统。Nano 可以在各端运行同一套脚本和文件操作。`make nano-web` 生成 `dist/nano-web`，通过 localhost 或 HTTPS 提供该目录即可打开浏览器终端。页面可将工作区快照保存到浏览器存储。
+
+Windows amd64 构建使用 `make windows`。在 Linux 构建机安装 `cargo-xwin`、Clang、LLVM、7-Zip 与 `x86_64-pc-windows-msvc` Rust target 后，产物位于 `dist/assistant-sandbox-windows-amd64.exe`。下载的 [QEMU 运行文件](https://qemu.weilnetz.de/w64/2026/) 从 [发行者源码](https://repo.or.cz/qemu/ar7.git) 构建。Windows 使用独立 QCOW2 磁盘保存数据，宿主目录共享仍待实现。
+
 ## SDK
 
-Rust 核心负责客体启动、并发执行、工作区和 QCOW2。Go、Python、TypeScript SDK 共用同一核心和版本化会话协议，CLI 通过 Go SDK 使用它。构建时从 Rust 生成三种语言的会话配置类型和协议版本。
+Rust 核心负责客体启动、并发执行、工作区和 QCOW2。Go、Python、TypeScript SDK 共用同一核心和版本化会话协议，CLI 通过 Go SDK 使用它。SDK 通过 `Create`、`create` 创建客体，通过 `Destroy`、`destroy` 销毁客体。构建时从 Rust 生成三种语言的会话配置类型和协议版本。
 
 | SDK | 入口 |
 | --- | --- |
@@ -37,7 +51,7 @@ Rust 核心负责客体启动、并发执行、工作区和 QCOW2。Go、Python�
 ```python
 from assistant_sandbox import Runtime
 
-with Runtime("assistant-sandbox-core-linux-amd64.bundle").open() as session:
+with Runtime("assistant-sandbox-core-linux-amd64.bundle").create() as session:
     a = session.exec("python3 --version")
     b = session.exec("node --version")
     for job in (a, b):

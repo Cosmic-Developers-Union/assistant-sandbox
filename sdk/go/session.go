@@ -30,7 +30,7 @@ type Event struct {
 	StderrTruncated bool    `json:"stderr_truncated"`
 }
 
-type Session struct {
+type Sandbox struct {
 	process   *runner
 	stdin     io.WriteCloser
 	send      sync.Mutex
@@ -52,8 +52,16 @@ type Execution struct {
 	exited bool
 }
 
-// Open starts a persistent sandbox with a dedicated command protocol.
-func (r Runtime) Open(ctx context.Context, options Options, diagnostics io.Writer) (*Session, error) {
+// Session is the historical name of a running Sandbox.
+type Session = Sandbox
+
+// Open is an alias for Create.
+func (r Runtime) Open(ctx context.Context, options Options, diagnostics io.Writer) (*Sandbox, error) {
+	return r.Create(ctx, options, diagnostics)
+}
+
+// Create boots a sandbox and waits for its command channel.
+func (r Runtime) Create(ctx context.Context, options Options, diagnostics io.Writer) (*Sandbox, error) {
 	options.Mode = ModeExec
 	process, err := r.prepare(ctx, options)
 	if err != nil {
@@ -83,7 +91,7 @@ func (r Runtime) Open(ctx context.Context, options Options, diagnostics io.Write
 	}
 	ready := make(chan error, 1)
 	go s.read(out, ready)
-	timer := time.NewTimer(12 * time.Second)
+	timer := time.NewTimer(startTimeout(options))
 	defer timer.Stop()
 	select {
 	case err := <-ready:
@@ -101,7 +109,7 @@ func (r Runtime) Open(ctx context.Context, options Options, diagnostics io.Write
 	}
 }
 
-func (s *Session) Exec(script string, options ExecOptions) (*Execution, error) {
+func (s *Sandbox) Exec(script string, options ExecOptions) (*Execution, error) {
 	limit := 64 << 10
 	if options.OutputLimit != nil {
 		limit = *options.OutputLimit
@@ -140,17 +148,20 @@ func (s *Session) Exec(script string, options ExecOptions) (*Execution, error) {
 	return execution, nil
 }
 
-func (s *Session) Cancel(id uint64) error {
+func (s *Sandbox) Cancel(id uint64) error {
 	return s.write(map[string]any{"type": "cancel", "id": id})
 }
 
-func (s *Session) write(request any) error {
+func (s *Sandbox) write(request any) error {
 	s.send.Lock()
 	defer s.send.Unlock()
 	return s.encoder.Encode(request)
 }
 
-func (s *Session) Close() error {
+func (s *Sandbox) Close() error { return s.Destroy() }
+
+// Destroy shuts down the guest and releases its temporary runtime.
+func (s *Sandbox) Destroy() error {
 	s.closeOnce.Do(func() { _ = s.stdin.Close() })
 	timer := time.NewTimer(6 * time.Second)
 	defer timer.Stop()
@@ -164,7 +175,7 @@ func (s *Session) Close() error {
 	}
 }
 
-func (s *Session) read(output io.ReadCloser, ready chan<- error) {
+func (s *Sandbox) read(output io.ReadCloser, ready chan<- error) {
 	defer close(s.stopped)
 	defer s.process.cleanup()
 	scanner := bufio.NewScanner(output)

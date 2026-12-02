@@ -24,8 +24,14 @@ def run_case(binary: Path, transcript: Path) -> None:
     try:
         startup = session.expect(PROMPT, 2 * NATIVE_LATENCY_LIMITS["shell_ready_seconds"], "initial shell prompt")
         shell_ready = monotonic() - session.launch_started
-        if BACKEND not in startup or b"no job control in this shell" in startup:
+        if BACKEND + b"\r\n" not in startup or b"no job control in this shell" in startup:
             raise HarnessError(f"unexpected startup output: {startup!r}")
+        session.send("bash\n")
+        session.expect(PROMPT, 5, "nested Bash prompt")
+        session.send("cd /tmp\n")
+        session.expect(b"sandbox:/tmp# ", 5, "nested Bash prompt after cd")
+        session.send("exit\n")
+        session.expect(PROMPT, 5, "initial Bash prompt after exiting nested Bash")
         session.send("if [[ $TERM == xterm-ghostty ]] && clear; then printf 'ghostty-%s\\n' ok; fi\n")
         session.expect(b"ghostty-ok\r\n", 5, "Ghostty terminfo and clear")
         session.expect(PROMPT, 5, "shell prompt after clear")

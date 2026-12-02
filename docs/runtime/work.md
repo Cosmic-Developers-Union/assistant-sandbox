@@ -27,4 +27,6 @@ firefox-esr http://127.0.0.1:8000 >/tmp/browser.log 2>&1 &
 ```
 
 客体默认外部访问仅通过 Debian APT 归档代理，浏览器可访问同一客体上的本地服务。
-Work 中 Firefox 的内容、媒体解码和 GPU 进程沙箱已关闭，隔离由 UML 客体提供。
+Work 中 Firefox 的内容、媒体解码和 GPU 进程沙箱已关闭，隔离由客体执行后端提供。
+
+`assistant-sandbox desktop` 直接提供鼠标、键盘和屏幕。Go SDK 的 `Runtime.CreateDesktop`、`Desktop.Frame` 和 `Desktop.Destroy` 可供其他客户端调用。

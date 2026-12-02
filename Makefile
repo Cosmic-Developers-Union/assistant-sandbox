@@ -11,7 +11,7 @@ HOST_PYTHON ?= python3
 PERF_OUTPUT ?= native-performance.json
 PERF_TRANSCRIPTS ?= native-performance-transcripts
 
-.PHONY: build guest-assets rootfs install release clean lint test test-sdks toolchain offline-check getting-started perf-native
+.PHONY: build guest-assets rootfs install release windows nano-web clean lint test test-sdks toolchain offline-check getting-started perf-native
 
 build: guest-assets
 	@set -e; output=$$(mktemp "$(CLI_OUTPUT).tmp.XXXXXX"); trap 'rm -f "$$output"' EXIT; \
@@ -34,6 +34,25 @@ install: build
 
 release:
 	sh testdata/release/build-release.sh dist "$(VERSION)"
+
+# Build a self-contained Windows amd64 executable from Linux.
+windows: guest-assets
+	@RUSTFLAGS='-C target-feature=+crt-static' $(CARGO) xwin build --release --locked \
+		--manifest-path rust/Cargo.toml --target x86_64-pc-windows-msvc -p assistant-sandbox-core
+	@mkdir -p dist
+	@set -e; stage=$$(mktemp -d dist/.windows.XXXXXX); trap 'rm -rf "$$stage"' EXIT; \
+		sh testdata/release/pack-qemu-windows.sh "$$stage/qemu.tar.gz"; \
+		CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-X main.version=$(VERSION)" \
+		-o "$$stage/assistant-sandbox.exe" ./cmd/assistant-sandbox; \
+		python3 rust/pack.py "$$stage/assistant-sandbox.exe" \
+		rust/target/x86_64-pc-windows-msvc/release/assistant-sandbox-core.exe \
+		"$(SDK_BIN_DIR)/assistant-sandbox-guest-agent" --qemu "$$stage/qemu.tar.gz"; \
+		mv -f "$$stage/assistant-sandbox.exe" dist/assistant-sandbox-windows-amd64.exe
+
+nano-web:
+	mkdir -p dist/nano-web
+	GOOS=js GOARCH=wasm CGO_ENABLED=0 go build -trimpath -o dist/nano-web/nano.wasm ./cmd/assistant-nano-web
+	cp nano/web/index.html nano/web/worker.js "$$(go env GOROOT)/lib/wasm/wasm_exec.js" dist/nano-web/
 
 clean:
 	rm -f assistant-sandbox assistant-sandbox.exe

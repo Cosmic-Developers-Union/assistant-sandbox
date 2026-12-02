@@ -30,7 +30,7 @@ type runner struct {
 }
 
 func (r Runtime) prepare(ctx context.Context, options Options) (_ *runner, err error) {
-	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
+	if runtime.GOARCH != "amd64" || (runtime.GOOS != "linux" && runtime.GOOS != "windows") {
 		return nil, fmt.Errorf("no Linux guest backend for %s/%s", runtime.GOOS, runtime.GOARCH)
 	}
 	bundle, err := filepath.Abs(r.Bundle)
@@ -55,7 +55,11 @@ func (r Runtime) prepare(ctx context.Context, options Options) (_ *runner, err e
 			_ = os.RemoveAll(work)
 		}
 	}()
-	program := filepath.Join(work, "core")
+	name := "core"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	program := filepath.Join(work, name)
 	file, err := os.OpenFile(program, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o700) //nolint:gosec // owner-only executable in a private directory
 	if err != nil {
 		return nil, err
@@ -74,7 +78,9 @@ func (r Runtime) prepare(ctx context.Context, options Options) (_ *runner, err e
 	}
 	result := filepath.Join(work, "result")
 	command := exec.CommandContext(ctx, program, bundle, config, result) //nolint:gosec // core is selected by the trusted image bundle
-	command.Cancel = func() error { return command.Process.Signal(syscall.SIGTERM) }
+	if runtime.GOOS != "windows" {
+		command.Cancel = func() error { return command.Process.Signal(syscall.SIGTERM) }
+	}
 	command.WaitDelay = 10 * time.Second
 	return &runner{command: command, dir: work, result: result}, nil
 }
@@ -117,14 +123,20 @@ func runnerEntry(image *os.File) (*io.SectionReader, error) {
 	return io.NewSectionReader(image, int64(start+core.Offset), int64(core.Size)), nil //nolint:gosec // the runtime entry fits within the file
 }
 
-// Run starts one shell, terminal or Work session and connects its streams.
+// Run runs a single command by default. Stream modes also connect stdin.
 func (r Runtime) Run(ctx context.Context, options Options, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
+	if options.Mode == "" {
+		options.Mode = ModeCommand
+	}
 	child, err := r.prepare(ctx, options)
 	if err != nil {
 		return 1, err
 	}
 	defer child.cleanup()
-	child.command.Stdin, child.command.Stdout, child.command.Stderr = stdin, stdout, stderr
+	if options.Mode != ModeCommand {
+		child.command.Stdin = stdin
+	}
+	child.command.Stdout, child.command.Stderr = stdout, stderr
 	if err := child.command.Start(); err != nil {
 		return 1, err
 	}
@@ -146,3 +158,10 @@ func (r *runner) wait() (int, error) {
 }
 
 func (r *runner) cleanup() { _ = os.RemoveAll(r.dir) }
+
+func startTimeout(options Options) time.Duration {
+	if runtime.GOOS == "windows" || options.Engine == "qemu" {
+		return 60 * time.Second
+	}
+	return 12 * time.Second
+}

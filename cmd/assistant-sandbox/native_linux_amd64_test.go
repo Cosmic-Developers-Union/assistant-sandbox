@@ -168,6 +168,11 @@ func TestCLINativeQCOWPersistenceAndMigration(t *testing.T) {
 	if err := os.Remove(backup); err != nil {
 		t.Fatal(err)
 	}
+	// A crash between creating the backup and replacing the original leaves
+	// these paths linked to the same inode. Retrying must complete the import.
+	if err := os.Link(disk, backup); err != nil {
+		t.Fatal(err)
+	}
 
 	code, err = execShell("--disk", disk, "--dir", workspace, "--memory=512m", "-c", `
 set -e

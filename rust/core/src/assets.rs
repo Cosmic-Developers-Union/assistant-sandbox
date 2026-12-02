@@ -1,14 +1,14 @@
 use std::{
     collections::BTreeMap,
     fs::File,
-    io::{self, Read},
-    os::unix::fs::FileExt,
+    io::{self, Read, Seek, SeekFrom, Write},
     path::Path,
 };
 
 use serde::Deserialize;
 
 const MAGIC: &[u8; 8] = b"ASBPACK1";
+#[cfg(target_os = "linux")]
 const FRAME_SIZE: usize = 4 << 20;
 
 #[derive(Clone, Copy, Deserialize)]
@@ -25,11 +25,12 @@ pub struct Assets {
 
 impl Assets {
     pub fn open(path: &Path) -> io::Result<Self> {
-        let file = File::open(path)?;
+        let mut file = File::open(path)?;
         let size = file.metadata()?.len();
         let end = size.checked_sub(24).ok_or_else(invalid)?;
         let mut footer = [0; 24];
-        file.read_exact_at(&mut footer, end)?;
+        file.seek(SeekFrom::Start(end))?;
+        file.read_exact(&mut footer)?;
         if &footer[16..] != MAGIC {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -46,7 +47,8 @@ impl Assets {
             return Err(invalid());
         }
         let mut data = vec![0; length as usize];
-        file.read_exact_at(&mut data, index)?;
+        file.seek(SeekFrom::Start(index))?;
+        file.read_exact(&mut data)?;
         let entries: BTreeMap<String, Entry> = serde_json::from_slice(&data)?;
         if entries
             .values()
@@ -67,8 +69,7 @@ impl Assets {
             return Err(invalid());
         }
         let mut data = vec![0; entry.len as usize];
-        self.file
-            .read_exact_at(&mut data, self.start + entry.offset)?;
+        self.reader(entry)?.read_exact(&mut data)?;
         Ok(data)
     }
 
@@ -84,6 +85,34 @@ impl Assets {
         Ok(output)
     }
 
+    pub fn unpack_qemu(&self, directory: &Path) -> io::Result<()> {
+        let source = self.reader(self.entry("qemu_runtime")?)?;
+        let archive = flate2::read::GzDecoder::new(source);
+        let mut archive = tar::Archive::new(archive);
+        archive.set_preserve_permissions(false);
+        archive.unpack(directory)
+    }
+
+    pub fn copy_root(&self, mut output: impl Write) -> io::Result<()> {
+        let size = number(&self.bytes("root_size")?);
+        if size < 512 || size > 16 << 30 {
+            return Err(invalid());
+        }
+        let source = self.reader(self.entry("debian")?)?;
+        let mut frames = zstd::stream::read::Decoder::new(source)?.take(size + 1);
+        if io::copy(&mut frames, &mut output)? != size {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+
+    fn reader(&self, entry: Entry) -> io::Result<io::Take<File>> {
+        let mut file = self.file.try_clone()?;
+        file.seek(SeekFrom::Start(self.start + entry.offset))?;
+        Ok(file.take(entry.len))
+    }
+
+    #[cfg(target_os = "linux")]
     pub fn root(&self) -> io::Result<Frames> {
         let packed = self.entry("debian")?;
         let index = self.bytes("index")?;
@@ -120,6 +149,7 @@ impl Assets {
     }
 }
 
+#[cfg(target_os = "linux")]
 pub struct Frames {
     file: File,
     offsets: Vec<u64>,
@@ -129,8 +159,11 @@ pub struct Frames {
     packed: Vec<u8>,
 }
 
+#[cfg(target_os = "linux")]
 impl Frames {
     pub fn read(&mut self, mut output: &mut [u8], mut offset: u64) -> io::Result<usize> {
+        use std::os::unix::fs::FileExt;
+
         let mut total = 0;
         while !output.is_empty() && offset < self.size {
             let number = (offset / FRAME_SIZE as u64) as usize;

@@ -262,7 +262,12 @@ impl Share {
                 let mut stats: libc::statfs = unsafe { std::mem::zeroed() };
                 checked(unsafe { libc::fstatfs(fd.as_raw_fd(), &mut stats) })?;
                 reply.u32(stats.f_type as u32);
-                reply.u32(stats.f_bsize as u32);
+                let block_size = if stats.f_frsize > 0 {
+                    stats.f_frsize
+                } else {
+                    stats.f_bsize
+                };
+                reply.u32(block_size as u32);
                 for value in [
                     stats.f_blocks,
                     stats.f_bfree,

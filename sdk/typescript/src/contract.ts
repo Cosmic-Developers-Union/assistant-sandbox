@@ -6,7 +6,7 @@ export const MAX_SCRIPT = 65536;
 export const MAX_FRAME = 1048576;
 export const MAX_OUTPUT = 1048576;
 
-export type Mode = "exec" | "command" | "script" | "terminal" | "work";
+export type Mode = "exec" | "command" | "script" | "terminal" | "desktop" | "work";
 export type Shell = "bash" | "sh";
 
 export interface Mount {
@@ -17,6 +17,7 @@ export interface Mount {
 export interface Options {
   debug?: boolean;
   directory?: string;
+  engine?: string;
   memory_mib?: number;
   mode?: Mode;
   mounts?: Mount[];

@@ -10,7 +10,7 @@ MAX_SCRIPT = 65536
 MAX_FRAME = 1048576
 MAX_OUTPUT = 1048576
 
-Mode = Literal['exec', 'command', 'script', 'terminal', 'work']
+Mode = Literal['exec', 'command', 'script', 'terminal', 'desktop', 'work']
 Shell = Literal['bash', 'sh']
 
 
@@ -24,6 +24,7 @@ class Mount:
 class Options:
     debug: bool = False
     directory: str | None = None
+    engine: str | None = None
     memory_mib: int | None = None
     mode: Mode | None = None
     mounts: list[Mount] = field(default_factory=list)

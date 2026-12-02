@@ -56,8 +56,11 @@ class Runtime:
     def __init__(self, bundle: str | os.PathLike[str]) -> None:
         self.bundle = Path(bundle).resolve(strict=True)
 
-    def open(self, options: Options | None = None) -> Session:
-        return Session(self, options or Options())
+    def create(self, options: Options | None = None) -> Sandbox:
+        return Sandbox(self, options or Options())
+
+    def open(self, options: Options | None = None) -> Sandbox:
+        return self.create(options)
 
     def run(
         self, script: str | None = None, options: Options | None = None, *, input: bytes = b"",
@@ -74,9 +77,10 @@ class Runtime:
             return process
 
     def _prepare(self, location: Path, options: Options, **mode) -> list[str]:
-        if platform.system() != "Linux" or platform.machine() not in ("x86_64", "amd64"):
-            raise SandboxError("the current runtime requires Linux amd64")
-        runner = location / "core"
+        system = platform.system()
+        if system not in ("Linux", "Windows") or platform.machine().lower() not in ("x86_64", "amd64"):
+            raise SandboxError("the current runtime requires Linux or Windows amd64")
+        runner = location / ("core.exe" if system == "Windows" else "core")
         runner.write_bytes(read_core(self.bundle))
         runner.chmod(0o700)
         configuration = location / "config.json"
@@ -85,7 +89,7 @@ class Runtime:
         return [str(runner), str(self.bundle), str(configuration), str(location / "result")]
 
 
-class Session:
+class Sandbox:
     def __init__(self, runtime: Runtime, options: Options) -> None:
         self._temporary = TemporaryDirectory(prefix="assistant-runtime-")
         location = Path(self._temporary.name)
@@ -104,7 +108,7 @@ class Session:
         self._reader = Thread(target=self._read, name="assistant-sandbox-events", daemon=True)
         self._reader.start()
         try:
-            error = self._ready.get(timeout=12)
+            error = self._ready.get(timeout=60 if platform.system() == "Windows" or options.engine == "qemu" else 12)
             if error is not None:
                 raise error
         except BaseException:
@@ -136,6 +140,9 @@ class Session:
         self._request(type="cancel", id=identifier)
 
     def close(self) -> None:
+        self.destroy()
+
+    def destroy(self) -> None:
         with self._send:
             if not self._process.stdin.closed:
                 self._process.stdin.close()
@@ -148,7 +155,7 @@ class Session:
             self._reader.join(timeout=2)
             self._temporary.cleanup()
 
-    def __enter__(self) -> Session:
+    def __enter__(self) -> Sandbox:
         return self
 
     def __exit__(self, *_info) -> None:
@@ -229,3 +236,7 @@ def check_result(location: Path) -> None:
     result = location / "result"
     if result.exists():
         raise SandboxError(result.read_text())
+
+
+# Retain the historical SDK name.
+Session = Sandbox

@@ -15,9 +15,8 @@ def check(binary: Path) -> None:
     with tempfile.TemporaryFile() as diagnostics, subprocess.Popen(
         [str(binary), "--work"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=diagnostics
     ) as session:
-        def call(request_type: str, call_id: str, **fields):
-            payload = {"type": request_type, "call_id": call_id, **fields}
-            session.stdin.write((json.dumps(payload) + "\n").encode())
+        def exchange(line: bytes, call_id: str):
+            session.stdin.write(line)
             session.stdin.flush()
             ready, _, _ = select.select([session.stdout], [], [], 40)
             assert ready, f"no response for {call_id}"
@@ -27,7 +26,13 @@ def check(binary: Path) -> None:
             assert response["call_id"] == call_id, response
             return response
 
+        def call(request_type: str, call_id: str, **fields):
+            payload = {"type": request_type, "call_id": call_id, **fields}
+            return exchange((json.dumps(payload) + "\n").encode(), call_id)
+
         try:
+            malformed = exchange(b"{invalid JSON}\n", "")
+            assert malformed["type"] == "error" and malformed["code"] == "invalid_request", malformed
             output = call("shell_call", "shell", action={
                 "commands": ["pwd", "printf bad >&2; exit 7"], "max_output_length": 4096,
             })

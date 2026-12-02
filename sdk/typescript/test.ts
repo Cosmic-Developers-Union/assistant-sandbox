@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { Runtime } from "./src/index.ts";
 
 test("Rust core streams and cancels independent commands", { timeout: 20_000 }, async () => {
-  const session = await new Runtime(process.env.ASSISTANT_SANDBOX_BUNDLE!).open();
+  const session = await new Runtime(process.env.ASSISTANT_SANDBOX_BUNDLE!).create();
   try {
     const slow = await session.exec("printf ready; sleep 30");
     const started = await slow.next();
@@ -22,6 +22,6 @@ test("Rust core streams and cancels independent commands", { timeout: 20_000 }, 
     assert.equal(cancelled.type, "finished");
     assert.deepEqual(cancelled.outcome, { type: "cancelled" });
   } finally {
-    await session.close();
+    await session.destroy();
   }
 });

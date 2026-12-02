@@ -178,3 +178,11 @@ printf 'tools-ok\n'`
 			code, err, output.String(), diagnostic.String())
 	}
 }
+
+func TestCLIExecTruncationFails(t *testing.T) {
+	var output, diagnostic bytes.Buffer
+	code, err := run(t.Context(), []string{"exec", "head -c 70000 /dev/zero"}, nil, &output, &diagnostic)
+	if err != nil || code == 0 || output.Len() != 64<<10 || !strings.Contains(diagnostic.String(), "output truncated") {
+		t.Fatalf("code=%d err=%v output bytes=%d diagnostic=%q", code, err, output.Len(), diagnostic.String())
+	}
+}

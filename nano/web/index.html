@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Assistant Nano</title>
+<style>
+  :root { color-scheme: dark; font: 14px system-ui, sans-serif; color: #e3eaf1; background: #15191e; }
+  body { max-width: 860px; margin: 40px auto; padding: 0 16px; }
+  header, form { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  h1 { font-size: 20px; }
+  button { background: #242c35; border: 1px solid #44515f; color: inherit; padding: 7px 11px; border-radius: 5px; cursor: pointer; }
+  button:disabled { opacity: .55; cursor: default; }
+  pre, textarea { font: 14px/1.55 ui-monospace, monospace; background: #101317; color: #dfe8ef; padding: 12px; border: 1px solid #333e48; border-radius: 5px; }
+  pre { height: min(60vh, 480px); overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+  textarea { flex: 1; resize: vertical; }
+  footer { color: #a9bac7; min-height: 22px; margin-top: 8px; }
+</style>
+<header>
+  <h1>Assistant Nano</h1>
+  <div><button id="load" disabled>Load workspace</button> <button id="save" disabled>Save workspace</button></div>
+</header>
+<pre id="output" aria-label="Shell output"></pre>
+<form>
+  <textarea rows="2" aria-label="Bash script" placeholder="Enter a Bash command" spellcheck="false" disabled></textarea>
+  <button id="run" disabled>Run</button>
+</form>
+<footer role="status">Starting</footer>
+<script>
+  const worker = new Worker('worker.js');
+  const output = document.querySelector('#output');
+  const input = document.querySelector('textarea');
+  const status = document.querySelector('footer');
+  const form = document.querySelector('form');
+  const controls = [...document.querySelectorAll('button,textarea')];
+
+  let ended = false;
+  function busy(state) {
+    for (const control of controls) control.disabled = state;
+    if (ended) {
+      input.disabled = true;
+      document.querySelector('#run').disabled = true;
+    }
+  }
+
+  function append(text) {
+    output.append(document.createTextNode(text));
+    output.scrollTop = output.scrollHeight;
+  }
+
+  worker.onmessage = ({ data }) => {
+    busy(false);
+    if (data.error) {
+      status.textContent = data.error;
+      if (data.type === 'boot') busy(true);
+      return;
+    }
+    if (data.type === 'run') {
+      append(data.result.text + (data.result.text.endsWith('\n') || !data.result.text ? '' : '\n'));
+      status.textContent = data.result.done ? 'Shell closed' : 'Exit ' + data.result.code;
+      ended = data.result.done;
+      busy(false);
+      input.focus();
+    } else {
+      status.textContent = { load: 'Workspace loaded', save: 'Workspace saved', ready: 'Ready' }[data.type];
+    }
+  };
+
+  document.querySelector('#load').onclick = () => { busy(true); worker.postMessage({ type: 'load' }); };
+  document.querySelector('#save').onclick = () => { busy(true); worker.postMessage({ type: 'save' }); };
+  input.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      form.requestSubmit();
+    }
+  });
+  form.onsubmit = event => {
+    event.preventDefault();
+    const script = input.value;
+    if (input.disabled || !script.trim()) return;
+    append('nano$ ' + script + '\n');
+    input.value = '';
+    busy(true);
+    worker.postMessage({ type: 'run', script });
+  };
+</script>
+</html>

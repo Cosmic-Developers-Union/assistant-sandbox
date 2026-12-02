@@ -37,6 +37,7 @@ func runSDKCLI(ctx context.Context, args []string, stdout, stderr io.Writer) (in
 	flags := pflag.NewFlagSet("assistant-sandbox exec", pflag.ContinueOnError)
 	flags.SetInterspersed(false)
 	flags.SetOutput(stderr)
+	engine := flags.String("engine", "auto", "guest engine: auto, uml, or qemu")
 	dir := flags.String("dir", "", "host workspace")
 	readOnly := flags.Bool("read-only", false, "share the workspace read-only")
 	disks := flags.StringArray("disk", nil, "QCOW2 system disk or /guest/mount=IMAGE")
@@ -69,10 +70,11 @@ func runSDKCLI(ctx context.Context, args []string, stdout, stderr io.Writer) (in
 	if err != nil {
 		return 1, err
 	}
-	session, err := r.Open(ctx, sandbox.Options{
+	var output sync.Mutex
+	session, err := r.Create(ctx, sandbox.Options{Engine: *engine,
 		Directory: *dir, ReadOnly: *readOnly, System: system, Mounts: sdkMounts(mounts),
 		MemoryMiB: bytes >> 20,
-	}, stderr)
+	}, lockedWriter{mu: &output, writer: stderr})
 	if err != nil {
 		return 1, err
 	}
@@ -91,7 +93,6 @@ func runSDKCLI(ctx context.Context, args []string, stdout, stderr io.Writer) (in
 	}
 	results := make([]result, len(jobs))
 	var workers sync.WaitGroup
-	var output sync.Mutex
 	for i, job := range jobs {
 		workers.Go(func() {
 			results[i].code, results[i].err = reportExecution(ctx, job, len(jobs) > 1, &output, stdout, stderr)
@@ -113,6 +114,17 @@ func runSDKCLI(ctx context.Context, args []string, stdout, stderr io.Writer) (in
 	return code, session.Close()
 }
 
+type lockedWriter struct {
+	mu     *sync.Mutex
+	writer io.Writer
+}
+
+func (w lockedWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.writer.Write(p)
+}
+
 func reportExecution(
 	ctx context.Context, job *sandbox.Execution, label bool, lock *sync.Mutex, stdout, stderr io.Writer,
 ) (int, error) {
@@ -122,13 +134,17 @@ func reportExecution(
 			return 1, err
 		}
 		if event.Type == "finished" {
-			if event.StdoutTruncated || event.StderrTruncated {
+			truncated := event.StdoutTruncated || event.StderrTruncated
+			if truncated {
 				lock.Lock()
 				_, _ = fmt.Fprintf(stderr, "assistant-sandbox exec: command %d output truncated\n", job.ID)
 				lock.Unlock()
 			}
 			switch event.Outcome.Type {
 			case "exited":
+				if truncated && event.Outcome.Code == 0 {
+					return 1, nil
+				}
 				return event.Outcome.Code, nil
 			case "timed_out":
 				return 124, nil

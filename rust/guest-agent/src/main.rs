@@ -17,9 +17,31 @@ const CHUNK_BYTES: usize = 4096;
 
 fn main() -> io::Result<()> {
     match std::env::args().nth(1).as_deref() {
+        Some("--input") => receive_input(),
         Some("--apt") => apt::serve(),
-        Some("--work") => work::serve(),
+        Some("--work") => responses::serve(),
+        Some("--desktop") => desktop::serve(),
         _ => serve_exec(),
+    }
+}
+
+fn receive_input() -> io::Result<()> {
+    let mut header = [0; 2];
+    let mut data = [0; 8192];
+    let mut input = io::stdin().lock();
+    let mut output = io::stdout().lock();
+    loop {
+        input.read_exact(&mut header)?;
+        let length = usize::from(u16::from_le_bytes(header));
+        if length == 0 {
+            return Ok(());
+        }
+        let chunk = data
+            .get_mut(..length)
+            .ok_or_else(|| io::Error::other("invalid console input frame"))?;
+        input.read_exact(chunk)?;
+        output.write_all(chunk)?;
+        output.flush()?;
     }
 }
 
@@ -327,4 +349,6 @@ impl Pipe {
     }
 }
 mod apt;
-mod work;
+mod desktop;
+#[path = "adapters/responses.rs"]
+mod responses;

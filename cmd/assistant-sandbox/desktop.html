@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sandbox Desktop</title>
+<style>
+  :root { color-scheme: dark; font: 14px system-ui, sans-serif; background: #17191c; color: #eef0f2; }
+  body { min-height: 100vh; margin: 0; display: grid; grid-template-rows: 46px 1fr; }
+  header { display: flex; align-items: center; justify-content: space-between; padding: 0 20px; background: #212428; border-bottom: 1px solid #34383d; }
+  header span { color: #adb5bd; }
+  main { display: grid; place-items: center; padding: 12px; min-width: 0; }
+  img { display: block; width: min(100%, calc((100vh - 70px) * 1.6)); aspect-ratio: 8/5; background: #000; outline: 1px solid #41474e; cursor: default; touch-action: none; user-select: none; }
+  img:focus-visible { outline: 2px solid #80aefa; }
+</style>
+<header><strong>Sandbox Desktop</strong><span id="status" role="status">Connecting</span></header>
+<main><img id="desktop" tabindex="0" alt="Interactive Debian desktop" draggable="false"></main>
+<script>
+  const desktop = document.querySelector('#desktop');
+  const status = document.querySelector('#status');
+  const pending = [];
+  let busy = false;
+  let drag;
+  let frame;
+  let retryAt = 0;
+  let cursor;
+
+  async function update() {
+    if (busy || Date.now() < retryAt) return;
+    busy = true;
+    try {
+      const actions = pending.splice(0, 32);
+      if (!actions.length && cursor) actions.push({ type: 'move', ...cursor });
+      cursor = undefined;
+      const response = await fetch('frame', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(actions)
+      });
+      if (!response.ok) throw new Error(await response.text());
+      const next = URL.createObjectURL(await response.blob());
+      desktop.src = next;
+      if (frame) URL.revokeObjectURL(frame);
+      frame = next;
+      status.textContent = 'Connected';
+    } catch {
+      status.textContent = 'Disconnected';
+      retryAt = Date.now() + 1000;
+    } finally {
+      busy = false;
+      if (pending.length) void update();
+    }
+  }
+
+  function send(event) {
+    if (pending.length < 128) pending.push(event);
+    void update();
+  }
+
+  function point(event) {
+    const r = desktop.getBoundingClientRect();
+    return {
+      x: Math.max(0, Math.min(1279, Math.floor((event.clientX - r.left) * 1280 / r.width))),
+      y: Math.max(0, Math.min(799, Math.floor((event.clientY - r.top) * 800 / r.height)))
+    };
+  }
+
+  desktop.addEventListener('contextmenu', event => event.preventDefault());
+  desktop.addEventListener('pointerdown', event => {
+    event.preventDefault();
+    desktop.focus();
+    desktop.setPointerCapture(event.pointerId);
+    drag = { path: [point(event)], id: event.pointerId, button: event.button };
+  });
+  desktop.addEventListener('pointermove', event => {
+    const position = point(event);
+    if (!drag) cursor = position;
+    if (drag?.id === event.pointerId && drag.path.length < 80) {
+      const last = drag.path.at(-1);
+      if (Math.hypot(last.x - position.x, last.y - position.y) > 5) drag.path.push(position);
+    }
+  });
+  desktop.addEventListener('pointercancel', () => { drag = undefined; });
+  desktop.addEventListener('pointerup', event => {
+    if (drag?.id !== event.pointerId) return;
+    const position = point(event);
+    const start = drag.path[0];
+    if (drag.button === 0 && Math.hypot(start.x - position.x, start.y - position.y) > 7) {
+      send({ type: 'drag', path: [...drag.path, position] });
+    } else {
+      send({ type: 'click', ...position, button: ['left', 'middle', 'right'][drag.button] ?? 'left' });
+    }
+    drag = undefined;
+  });
+  desktop.addEventListener('wheel', event => {
+    event.preventDefault();
+    const delta = value => Math.round(value * (event.deltaMode === 0 ? 1 : 100));
+    send({ type: 'scroll', ...point(event), scroll_x: delta(event.deltaX), scroll_y: delta(event.deltaY) });
+  }, { passive: false });
+
+  const aliases = {
+    Enter: 'Return', Escape: 'Escape', Backspace: 'BackSpace', Delete: 'Delete',
+    ArrowLeft: 'Left', ArrowRight: 'Right', ArrowUp: 'Up', ArrowDown: 'Down',
+    PageUp: 'Page_Up', PageDown: 'Page_Down', ' ': 'space'
+  };
+  desktop.addEventListener('keydown', event => {
+    if (event.isComposing || ['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'].includes(event.key)) return;
+    if (event.key === 'Tab' && event.shiftKey && !event.ctrlKey) return;
+    event.preventDefault();
+    if (event.key.length === 1 && !event.ctrlKey && !event.altKey && !event.metaKey) {
+      send({ type: 'type', text: event.key });
+      return;
+    }
+    const keys = [];
+    if (event.ctrlKey) keys.push('ctrl');
+    if (event.altKey) keys.push('alt');
+    if (event.shiftKey) keys.push('shift');
+    if (event.metaKey) keys.push('super');
+    keys.push(aliases[event.key] ?? event.key);
+    send({ type: 'keypress', keys });
+  });
+  desktop.addEventListener('paste', event => {
+    event.preventDefault();
+    const text = event.clipboardData.getData('text/plain').slice(0, 4000);
+    if (text) send({ type: 'type', text });
+  });
+  setInterval(update, 450);
+  void update();
+</script>
+</html>

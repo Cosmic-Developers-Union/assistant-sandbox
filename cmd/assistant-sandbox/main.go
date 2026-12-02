@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 
 	nativeshell "github.com/Cosmic-Developers-Union/assistant-sandbox/guest/native"
 	sandbox "github.com/Cosmic-Developers-Union/assistant-sandbox/sdk/go"
@@ -23,6 +24,12 @@ const (
 )
 
 func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
+	if len(args) > 0 && args[0] == "desktop" {
+		return runDesktop(ctx, args[1:], stdout, stderr)
+	}
+	if len(args) > 0 && args[0] == "nano" {
+		return runNano(ctx, args[1:], stdin, stdout, stderr)
+	}
 	if len(args) > 0 && args[0] == "exec" {
 		return runSDKCLI(ctx, args[1:], stdout, stderr)
 	}
@@ -45,6 +52,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	dryRun := flags.Bool("dry-run", false, "显示执行配置")
 	debug := flags.Bool("debug", false, "输出调试信息")
 	verbose := flags.Bool("verbose", false, "显示版本和实际执行后端")
+	engine := flags.String("engine", "auto", "执行引擎: auto、uml 或 qemu")
 	backendName := flags.String("backend", "auto", "执行后端: auto 或 linux/amd64")
 	showVersion := flags.BoolP("version", "V", false, "显示版本")
 	help := flags.BoolP("help", "h", false, "显示帮助")
@@ -53,6 +61,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	}
 	if *help {
 		_, _ = fmt.Fprintln(stderr, "assistant-sandbox exec --help   并发执行命令")
+		_, _ = fmt.Fprintln(stderr, "assistant-sandbox desktop      打开客体桌面\nassistant-sandbox nano         启动轻量 Shell")
 		flags.PrintDefaults()
 		return 0, nil
 	}
@@ -138,6 +147,19 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	case *session:
 		mode = sandbox.ModeScript
 	}
+	if interactive || *verbose {
+		_, _ = fmt.Fprintf(stderr, "assistant-sandbox %s (linux/amd64)\n", version)
+	}
+	if *debug {
+		selected := *engine
+		if selected == "auto" {
+			selected = "uml"
+			if runtime.GOOS == "windows" {
+				selected = "qemu"
+			}
+		}
+		_, _ = fmt.Fprintf(stderr, "debug: backend=linux/amd64 engine=%s\n", selected)
+	}
 	if interactive {
 		terminal := stdin.(*os.File)
 		state, err := term.MakeRaw(int(terminal.Fd()))
@@ -146,18 +168,12 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		}
 		defer func() { _ = term.Restore(int(terminal.Fd()), state) }()
 	}
-	if interactive || *verbose {
-		_, _ = fmt.Fprintf(stderr, "assistant-sandbox %s (linux/amd64)\n", version)
-	}
-	if *debug {
-		_, _ = fmt.Fprintln(stderr, "debug: backend=linux/amd64 engine=uml")
-	}
 	r, err := cliRuntime()
 	if err != nil {
 		return 1, err
 	}
 	config := sandbox.Options{
-		Mode: mode, Shell: string(selectedShell), Script: *command, Term: os.Getenv("TERM"),
+		Mode: mode, Engine: *engine, Shell: string(selectedShell), Script: *command, Term: os.Getenv("TERM"),
 		Directory: *dir, ReadOnly: *readOnly, System: diskPath,
 		Mounts: sdkMounts(volumes), MemoryMiB: memoryBytes >> 20, Debug: *debug,
 	}

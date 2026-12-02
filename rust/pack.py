@@ -9,7 +9,7 @@ import shutil
 import struct
 
 
-def pack(output: Path, core: Path, agent: Path) -> None:
+def pack(output: Path, core: Path, agent: Path, qemu: Path | None = None) -> None:
     root = Path(__file__).resolve().parent.parent / "guest" / "hostroot"
     parts = sorted(root.glob("uml-debian-amd64.qcow2.zst.part*"))
     if not parts:
@@ -23,6 +23,7 @@ def pack(output: Path, core: Path, agent: Path) -> None:
         "core": [core],
         "agent": [agent],
         "kernel": [root / "uml-kernel-amd64.zst"],
+        "qemu_kernel": [root / "qemu-kernel-amd64.zst"],
         "loader": [root / "uml-loader-amd64.zst"],
         "libc": [root / "uml-libc-amd64.zst"],
         "bootstrap": [root / "uml-bootstrap-amd64.zst"],
@@ -32,6 +33,8 @@ def pack(output: Path, core: Path, agent: Path) -> None:
         "index": [root / "uml-debian-amd64.index"],
         "debian": parts,
     }
+    if qemu is not None:
+        sources["qemu_runtime"] = [qemu]
     with output.open("ab") as bundle:
         start = bundle.tell()
         entries = {}
@@ -53,8 +56,9 @@ def main() -> None:
     parser.add_argument("output", type=Path)
     parser.add_argument("core", type=Path)
     parser.add_argument("agent", type=Path)
+    parser.add_argument("--qemu", type=Path)
     config = parser.parse_args()
-    pack(config.output, config.core, config.agent)
+    pack(config.output, config.core, config.agent, config.qemu)
 
 
 if __name__ == "__main__":

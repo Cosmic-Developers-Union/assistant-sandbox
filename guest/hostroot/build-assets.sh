@@ -17,7 +17,7 @@ fi
 exec 9>"$here/.assets-lock"
 flock 9
 if [ "$(cat "$here/.assets-id" 2>/dev/null || true)" = "$id" ] && \
-   [ -s "$here/uml-kernel-amd64.zst" ] && [ -s "$here/uml-debian-amd64.index" ] && \
+   [ -s "$here/uml-kernel-amd64.zst" ] && [ -s "$here/qemu-kernel-amd64.zst" ] && [ -s "$here/uml-debian-amd64.index" ] && \
    [ -s "$here/uml-debian-amd64.qcow2.zst.part00" ] && [ -s "$here/rootfs-amd64.tar.zst.part00" ] && \
    [ -s "$here/archive_digest.go" ]; then
     exit 0
@@ -30,6 +30,7 @@ docker run --rm --platform linux/amd64 --network host -v "$PWD:/src" -v "$(go en
     assistant-sandbox-guest-builder sh -ec '
         export PATH=/opt/go/bin:$PATH
         sh guest/hostroot/build-uml.sh
+        sh guest/hostroot/build-qemu-kernel.sh
         sh guest/hostroot/build-uml-root.sh
         chown "$ASSET_UID:$ASSET_GID" guest/hostroot/*.zst guest/hostroot/*.zst.part* \
             guest/hostroot/uml-debian-amd64.index guest/hostroot/archive_digest.go

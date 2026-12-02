@@ -17,6 +17,7 @@ const (
 	ModeCommand  Mode = "command"
 	ModeScript   Mode = "script"
 	ModeTerminal Mode = "terminal"
+	ModeDesktop  Mode = "desktop"
 	ModeWork     Mode = "work"
 )
 
@@ -28,6 +29,7 @@ type Mount struct {
 type Options struct {
 	Debug     bool    `json:"debug,omitempty"`
 	Directory string  `json:"directory,omitempty"`
+	Engine    string  `json:"engine,omitempty"`
 	MemoryMiB uint64  `json:"memory_mib,omitempty"`
 	Mode      Mode    `json:"mode,omitempty"`
 	Mounts    []Mount `json:"mounts,omitempty"`

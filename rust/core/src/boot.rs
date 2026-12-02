@@ -2,7 +2,6 @@ use std::{
     fmt::Write as _,
     fs,
     io::{self, BufWriter, Write},
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::Path,
 };
 
@@ -11,15 +10,18 @@ use assistant_sandbox_protocol::{Launch, Mode, Shell};
 use crate::assets::Assets;
 
 pub const WORKSPACE: &str = "/root/workspace";
+const SHELL_PROMPT: &str = "sandbox:${PWD}\\$ ";
 
-pub fn write(
-    assets: &Assets,
-    work: &Path,
-    launch: &Launch,
-    filesystem: &str,
-    mounts: &[(&str, &str)],
-    imported: Option<&[u8]>,
-) -> io::Result<()> {
+#[derive(Clone, Copy, PartialEq)]
+pub enum Machine {
+    #[cfg(target_os = "linux")]
+    Uml,
+    Qemu,
+}
+
+#[cfg(target_os = "linux")]
+pub fn write_kernel(assets: &Assets, work: &Path) -> io::Result<()> {
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     let mut kernel = assets.unpack("kernel", 32 << 20)?;
     let interpreter = b"/lib64/ld-linux-x86-64.so.2\0";
     let mut offsets = kernel
@@ -46,11 +48,23 @@ pub fn write(
         fs::set_permissions(work.join(name), fs::Permissions::from_mode(mode))?;
     }
 
+    Ok(())
+}
+
+pub fn write(
+    assets: &Assets,
+    machine: Machine,
+    work: &Path,
+    launch: &Launch,
+    filesystem: &str,
+    mounts: &[(&str, &str)],
+    imported: Option<&[u8]>,
+) -> io::Result<()> {
     let mut image = Archive {
         writer: BufWriter::new(fs::File::create(work.join("guest.cpio"))?),
         inode: 0,
     };
-    for dir in ["bin", "dev", "root", "lower", "state"] {
+    for dir in ["bin", "dev", "root", "lower", "state", "defaults"] {
         image.add(dir, 0o040755, 0, 0, &[])?;
     }
     image.add(
@@ -61,6 +75,8 @@ pub fn write(
         &assets.unpack("bootstrap", 8 << 20)?,
     )?;
     image.add("assistant-agent", 0o100755, 0, 0, &assets.bytes("agent")?)?;
+    let prompt = format!("\nPS1={}\n", quote(SHELL_PROMPT));
+    image.add("assistant-prompt", 0o100644, 0, 0, prompt.as_bytes())?;
     image.add("xterm-ghostty", 0o100644, 0, 0, &assets.bytes("terminfo")?)?;
     for (name, major, minor) in [
         ("console", 5, 1),
@@ -82,28 +98,50 @@ pub fn write(
         image.add("assistant-import.tar", 0o100600, 0, 0, data)?;
     }
 
-    let mut init = String::from(
-        "#!/bin/busybox sh\nset -e\n/bin/busybox mount -t ext4 -o ro,noload /dev/ubda /lower\n",
-    );
-    if filesystem == "btrfs" {
-        init.push_str("/bin/busybox mount -t btrfs -o subvolid=5 /dev/ubdb /state\n/bin/busybox mkdir -p /state/assistant-system/upper /state/assistant-system/work\n/bin/busybox mount -t overlay -o lowerdir=/lower,upperdir=/state/assistant-system/upper,workdir=/state/assistant-system/work overlay /root\n");
-    } else {
-        init.push_str("/bin/busybox mount -t ext4 /dev/ubdb /state\n/bin/busybox mount -t overlay -o lowerdir=/lower,upperdir=/state/upper,workdir=/state/work overlay /root\n");
+    let mut init = String::from("#!/bin/busybox sh\nset -e\n");
+    let drive = match machine {
+        #[cfg(target_os = "linux")]
+        Machine::Uml => "ubd",
+        Machine::Qemu => {
+            init.push_str("/bin/busybox mount -t devtmpfs devtmpfs /dev\n");
+            "vd"
+        }
+    };
+    writeln!(
+        init,
+        "/bin/busybox mount -t ext4 -o ro,noload /dev/{drive}a /lower"
+    )
+    .unwrap();
+    init.push_str(include_str!("shell-defaults.sh"));
+    match filesystem {
+        "btrfs" | "auto" => {
+            if filesystem == "auto" {
+                writeln!(init, "if /bin/busybox mount -t ext4 /dev/{drive}b /state 2>/dev/null; then\n    upper=/state/upper\n    work=/state/work\nelse").unwrap();
+            }
+            writeln!(init, "/bin/busybox mount -t btrfs -o subvolid=5 /dev/{drive}b /state\nupper=/state/assistant-system/upper\nwork=/state/assistant-system/work").unwrap();
+            if filesystem == "auto" {
+                init.push_str("fi\n");
+            }
+        }
+        _ => {
+            writeln!(init, "/bin/busybox mount -t ext4 /dev/{drive}b /state\nupper=/state/upper\nwork=/state/work").unwrap();
+        }
     }
+    init.push_str("/bin/busybox mkdir -p \"$upper\" \"$work\"\n/bin/busybox mount -t overlay -o lowerdir=/defaults:/lower,upperdir=$upper,workdir=$work overlay /root\n");
     init.push_str(include_str!("init.sh"));
     image.add(
         "assistant-session",
         0o100600,
         0,
         0,
-        session(launch, mounts, imported.is_some()).as_bytes(),
+        session(machine, launch, mounts, imported.is_some()).as_bytes(),
     )?;
     image.add("init", 0o100755, 0, 0, init.as_bytes())?;
     image.add("TRAILER!!!", 0, 0, 0, &[])?;
     image.writer.flush()
 }
 
-fn session(launch: &Launch, mounts: &[(&str, &str)], migration: bool) -> String {
+fn session(machine: Machine, launch: &Launch, mounts: &[(&str, &str)], migration: bool) -> String {
     let shell = match launch.shell {
         Shell::Bash => "/bin/bash",
         Shell::Sh => "/bin/sh",
@@ -118,6 +156,18 @@ fn session(launch: &Launch, mounts: &[(&str, &str)], migration: bool) -> String 
         "dumb"
     };
     let mut script = String::from(include_str!("session.sh"));
+    let (drive, tty) = match machine {
+        #[cfg(target_os = "linux")]
+        Machine::Uml => {
+            script.push_str(include_str!("session-uml.sh"));
+            ("ubd", "/dev/tty1")
+        }
+        Machine::Qemu => {
+            script.push_str(include_str!("session-qemu.sh"));
+            ("vd", "/dev/ttyS0")
+        }
+    };
+    writeln!(script, "export PS1={}", quote(SHELL_PROMPT)).unwrap();
     writeln!(script, "export SHELL={} TERM={}", quote(shell), quote(term)).unwrap();
     if launch.directory.is_some() {
         let ro = if launch.read_only { ",ro" } else { "" };
@@ -134,17 +184,42 @@ fn session(launch: &Launch, mounts: &[(&str, &str)], migration: bool) -> String 
     }
     for (index, (target, filesystem)) in mounts.iter().enumerate() {
         let target = quote(target);
-        let drive = (b'c' + index as u8) as char;
-        writeln!(script, "bb mkdir -p {target}\nbb mount -t {filesystem} -o nosuid,nodev /dev/ubd{drive} {target}").unwrap();
+        let letter = (b'c' + index as u8) as char;
+        writeln!(script, "bb mkdir -p {target}").unwrap();
+        if *filesystem == "auto" {
+            writeln!(script, "bb mount -t ext4 -o nosuid,nodev /dev/{drive}{letter} {target} 2>/dev/null || bb mount -t btrfs -o nosuid,nodev /dev/{drive}{letter} {target}").unwrap();
+        } else {
+            writeln!(
+                script,
+                "bb mount -t {filesystem} -o nosuid,nodev /dev/{drive}{letter} {target}"
+            )
+            .unwrap();
+        }
     }
     script.push_str("bb mkdir -p \"$XDG_CONFIG_HOME\" \"$XDG_DATA_HOME\" \"$XDG_STATE_HOME/bash\" \"$XDG_CACHE_HOME\"\n");
     script.push_str("bb ip link set lo up\n/run/assistant-sandbox/agent --apt &\nwhile [ ! -f /run/assistant-sandbox/apt-ready ]; do kill -0 \"$!\" || exit 125; bb sleep 0.02; done\nexport http_proxy=http://127.0.0.1:18443\n");
     if launch.mode != Mode::Terminal {
-        script.push_str("export DEBIAN_FRONTEND=noninteractive\nbb stty -F /dev/tty1 -opost\nbb stty -F /dev/tty2 -opost\n");
+        script.push_str("export DEBIAN_FRONTEND=noninteractive\n");
+        #[cfg(target_os = "linux")]
+        if machine == Machine::Uml {
+            script.push_str("bb stty -F /dev/tty1 -opost\nbb stty -F /dev/tty2 -opost\n");
+        }
     }
-    writeln!(script, "cd {WORKSPACE}\nprintf 'READY\\n' >/dev/tty3").unwrap();
+    let input =
+        if machine == Machine::Qemu && !matches!(launch.mode, Mode::Terminal | Mode::Command) {
+            script.push_str("exec 6</dev/assistant-input\n");
+            "/run/assistant-sandbox/agent --input <&6 | "
+        } else {
+            ""
+        };
+    let source = if input.is_empty() {
+        " </dev/assistant-input"
+    } else {
+        ""
+    };
+    writeln!(script, "cd {WORKSPACE}\nprintf 'READY\\n' >\"$control\"").unwrap();
     if migration {
-        script.push_str("IFS= read -r activation </dev/tty3\n[ \"$activation\" = COMMITTED ]\n");
+        script.push_str("IFS= read -r activation <\"$control\"\n[ \"$activation\" = COMMITTED ]\n");
     }
     let flags = if launch.shell == Shell::Bash {
         " --noprofile --norc"
@@ -153,13 +228,20 @@ fn session(launch: &Launch, mounts: &[(&str, &str)], migration: bool) -> String 
     };
     script.push_str("set +e\n");
     match launch.mode {
-        Mode::Terminal => writeln!(script, "bb setsid -c {shell}{flags} -i <>/dev/tty1 >&0 2>&0").unwrap(),
-        Mode::Command => writeln!(script, "{shell}{flags} -c {} </dev/null >/dev/tty1 2>/dev/tty2", quote(&launch.script)).unwrap(),
-        Mode::Script => writeln!(script, "{shell}{flags} -s </dev/assistant-input >/dev/tty1 2>/dev/tty2").unwrap(),
-        Mode::Exec => script.push_str("/run/assistant-sandbox/agent </dev/assistant-input >/dev/tty1 2>/dev/tty2\n"),
-        Mode::Work => script.push_str("dbus-run-session -- /run/assistant-sandbox/agent --work </dev/assistant-input >/dev/tty1 2>/dev/tty2\n"),
+        Mode::Terminal => writeln!(script, "bb setsid -c {shell} -i <>{tty} >&0 2>&0").unwrap(),
+        Mode::Command => writeln!(script, "{shell}{flags} -c {} </dev/null >\"$output\" 2>\"$diagnostic\"", quote(&launch.script)).unwrap(),
+        Mode::Script => writeln!(script, "{input}{shell}{flags} -s{source} >\"$output\" 2>\"$diagnostic\"").unwrap(),
+        Mode::Exec => writeln!(script, "{input}/run/assistant-sandbox/agent{source} >\"$output\" 2>\"$diagnostic\"").unwrap(),
+        Mode::Desktop => writeln!(script, "{input}dbus-run-session -- /run/assistant-sandbox/agent --desktop{source} >\"$output\" 2>\"$diagnostic\"").unwrap(),
+        Mode::Work => writeln!(script, "{input}dbus-run-session -- /run/assistant-sandbox/agent --work{source} >\"$output\" 2>\"$diagnostic\"").unwrap(),
     }
-    script.push_str("code=$?\nbb sync\nprintf '%s\\n' \"$code\" >/proc/exitcode\nbb poweroff -f\n");
+    script.push_str("code=$?\nbb sync\n");
+    match machine {
+        #[cfg(target_os = "linux")]
+        Machine::Uml => script.push_str("printf '%s\\n' \"$code\" >/proc/exitcode\n"),
+        Machine::Qemu => script.push_str("printf 'EXIT %s\\n' \"$code\" >\"$control\"\n"),
+    }
+    script.push_str("bb poweroff -f\n");
     script
 }
 

@@ -6,7 +6,7 @@ from assistant_sandbox import Runtime
 
 class RuntimeTest(TestCase):
     def test_parallel_session(self):
-        with Runtime(os.environ["ASSISTANT_SANDBOX_BUNDLE"]).open() as session:
+        with Runtime(os.environ["ASSISTANT_SANDBOX_BUNDLE"]).create() as session:
             slow = session.exec("printf ready; sleep 30")
             self.assertEqual(slow.next(timeout=5).data, b"ready")
             fast = session.exec("printf fast; printf '\\000\\377' >&2; exit 7")

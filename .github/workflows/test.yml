@@ -44,6 +44,17 @@ jobs:
             ./assistant-sandbox "${RUNNER_TEMP}/guest.pty.log"
       - name: Verify Responses tools in one Work session
         run: PATH=/nonexistent /usr/bin/python3 testdata/release/work-check.py ./assistant-sandbox
+      - name: Boot the Debian guest on QEMU TCG
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86
+          ./assistant-sandbox --engine qemu --memory 768m -c 'test "$(uname -m)" = x86_64; test "$(pwd)" = /root/workspace'
+          printf 'printf script-ok' | ./assistant-sandbox --engine qemu --memory 768m --session | grep -x script-ok
+          ./assistant-sandbox exec --engine qemu --memory 768m 'printf exec-ok' | grep -x exec-ok
+      - name: Verify Nano
+        run: |
+          ./assistant-sandbox nano -c 'echo value > sample; cat sample | grep value' | grep -x value
+          make nano-web
       - name: Check release downloads
         run: |
           GOOS=darwin GOARCH=arm64 sh testdata/release/build-release.sh "${RUNNER_TEMP}/dist" ci
@@ -54,6 +65,43 @@ jobs:
         with:
           name: guest-pty
           path: ${{ runner.temp }}/*.log
+
+  windows-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: ./.github/actions/guest-images
+      - run: |
+          rustup target add x86_64-pc-windows-msvc
+          cargo install --locked cargo-xwin
+          make windows
+      - uses: actions/upload-artifact@v4
+        with:
+          name: assistant-sandbox-windows-amd64
+          path: dist/assistant-sandbox-windows-amd64.exe
+          compression-level: 0
+
+  windows-amd64:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    needs: windows-build
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: assistant-sandbox-windows-amd64
+      - shell: pwsh
+        run: |
+          $cli = ".\assistant-sandbox-windows-amd64.exe"
+          $out = & $cli -c 'uname -m' --memory 768m
+          if ($LASTEXITCODE -ne 0 -or $out -ne 'x86_64') { throw "QEMU guest boot failed" }
+          $out = & $cli exec --memory 768m 'printf sdk-ok'
+          if ($LASTEXITCODE -ne 0 -or $out -ne 'sdk-ok') { throw "SDK lifecycle failed" }
+          $out = & $cli nano -c 'echo nano-ok > test; cat test'
+          if ($LASTEXITCODE -ne 0 -or $out -ne 'nano-ok') { throw "Nano failed" }
 
   source-portability:
     runs-on: ubuntu-latest

@@ -22,9 +22,11 @@
 | 原生出站代理 | `instance/native_egress_linux_amd64.go`、`guest/hostroot/init/netproxy.go` | 客体 HTTP 代理只访问私有 Unix socket；父进程按现有 EgressPolicy 逐地址/端口裁决后使用 HostNetwork 拨号，拒绝目标不触发宿主连接 |
 | 原生 PTY 与模型会话 | `instance/native_pty_linux_amd64.go`、`instance/native_model_linux_amd64.go` | 父进程只创建显式 PTY 与私有根内临时脚本；`os.Root` 限制共享文件系统，`crypto/rand` 仅生成不可见输出 marker，客体 Bash 在隔离 namespace 内执行 |
 | CLI 终端 | `cmd/assistant-sandbox/main.go`、`pty.go`、`signals_*.go` | 将宿主 stdin/stdout 传给 Go SDK，并在交互会话期间切换宿主终端到 raw 模式 |
+| 桌面预览 | `cmd/assistant-sandbox/desktop.go` | 宿主在随机回环端口提供桌面界面。会话路径使用随机令牌。浏览器输入通过 SDK 送往客体显示服务 |
 | x86-64 用户态内核 | `rust/core` | 在私有临时目录启动随构建分发的 UML 内核，以独立控制台和控制套接字桥接输入和输出。内核配置关闭宿主文件系统及联网驱动 |
 | 并发命令与 SDK | `sdk/go`、`sdk/python`、`sdk/typescript`、`rust/guest-agent` | 客户端从调用方提供的核心包启动 Rust 运行时。客体代理管理 Bash、进程组和逐条输出 |
-| Work 工具执行 | `rust/guest-agent/src/work.rs` | Shell、X11 输入、截图与超时控制使用 UML 客体的资源 |
+| x86-64 QEMU TCG | `rust/core/src/qemu.rs` | 以当前用户启动 QEMU，关闭客体网卡，使用回环字符通道传递客体输入、输出和受限 APT 请求。Windows 用 Job Object 管理子进程生命周期 |
+| Work 工具执行 | `rust/guest-agent/src/adapters/responses.rs` | 适配 Responses 工具格式。Shell 与 X11 服务使用客体资源 |
 | QCOW2 持久化 | `rust/core/src/block.rs`、`rust/core/src/migration.rs` | 在授权路径上锁定原文件并同步块写入。旧快照在客体完成导入后才替换 |
 | amd64 工作区 | `rust/core/src/share.rs` | 从授权目录句柄解析 9P 路径。只打开普通文件和目录 |
 | Debian APT | `rust/core/src/archive.rs`、`rust/guest-agent/src/apt.rs` | 经继承的匿名套接字向指定 Debian 归档转发 GET 和 HEAD |

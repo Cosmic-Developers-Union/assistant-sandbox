@@ -19,6 +19,7 @@ pub enum Mode {
     Command,
     Script,
     Terminal,
+    Desktop,
     Work,
 }
 
@@ -26,6 +27,7 @@ pub enum Mode {
 #[serde(default, deny_unknown_fields)]
 pub struct Launch {
     pub mode: Mode,
+    pub engine: String,
     pub memory_mib: Option<u32>,
     pub directory: Option<std::path::PathBuf>,
     pub read_only: bool,

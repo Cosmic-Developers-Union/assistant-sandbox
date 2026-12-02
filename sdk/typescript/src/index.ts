@@ -66,10 +66,14 @@ export class Runtime {
 
   constructor(bundle: string) { this.bundle = bundle; }
 
-  async open(options: Options = {}): Promise<Session> {
-    const session = new Session(await this.#spawn({ ...options, mode: "exec" }));
+  open(options: Options = {}): Promise<Sandbox> {
+    return this.create(options);
+  }
+
+  async create(options: Options = {}): Promise<Sandbox> {
+    const session = new Sandbox(await this.#spawn({ ...options, mode: "exec" }));
     try {
-      await within(session.ready, 12_000);
+      await within(session.ready, process.platform === "win32" || options.engine === "qemu" ? 60_000 : 12_000);
       return session;
     } catch (error) {
       await session.close();
@@ -93,13 +97,13 @@ export class Runtime {
   }
 
   async #spawn(config: Options): Promise<Worker> {
-    if (process.platform !== "linux" || process.arch !== "x64") {
-      throw new Error("the current runtime requires Linux amd64");
+    if (!["linux", "win32"].includes(process.platform) || process.arch !== "x64") {
+      throw new Error("the current runtime requires Linux or Windows amd64");
     }
     const bundle = await realpath(this.bundle);
     const directory = await mkdtemp(join(tmpdir(), "assistant-runtime-"));
     try {
-      const runner = join(directory, "core");
+      const runner = join(directory, process.platform === "win32" ? "core.exe" : "core");
       await writeFile(runner, await readCore(bundle), { mode: 0o700, flag: "wx" });
       await chmod(runner, 0o700);
       const configuration = join(directory, "config.json");
@@ -116,7 +120,7 @@ export class Runtime {
   }
 }
 
-export class Session {
+export class Sandbox {
   #worker: Worker;
   #counter = 0;
   #jobs = new Map<number, Execution>();
@@ -153,7 +157,9 @@ export class Session {
 
   cancel(id: number): Promise<void> { return this.#request({ type: "cancel", id }); }
 
-  close(): Promise<void> { return this.#closing ??= this.#close(); }
+  close(): Promise<void> { return this.destroy(); }
+
+  destroy(): Promise<void> { return this.#closing ??= this.#close(); }
 
   async #close(): Promise<void> {
     this.#worker.process.stdin.end();
@@ -279,3 +285,5 @@ async function checkResult(directory: string): Promise<void> {
   });
   if (message) throw new Error(message);
 }
+
+export { Sandbox as Session };

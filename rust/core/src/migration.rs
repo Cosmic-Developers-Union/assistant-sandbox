@@ -3,6 +3,7 @@ use std::{
     ffi::OsString,
     fs::{self, File},
     io::{self, Cursor, Read, Write},
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
 };
 
@@ -17,6 +18,7 @@ const LIMIT: usize = 1 << 30;
 
 pub struct Migration {
     original: PathBuf,
+    original_identity: (u64, u64),
     staged: tempfile::NamedTempFile,
     _lease: Disk,
     pub imported: Vec<u8>,
@@ -33,6 +35,7 @@ impl Migration {
         if &first[..8] != b"ASQCOW01" {
             return Ok((source, None));
         }
+        let metadata = fs::symlink_metadata(original)?;
         let length = u64::from_be_bytes(first[8..16].try_into().unwrap());
         if length == 0
             || length > LIMIT as u64
@@ -61,6 +64,7 @@ impl Migration {
             image,
             Some(Self {
                 original: original.to_path_buf(),
+                original_identity: (metadata.dev(), metadata.ino()),
                 staged,
                 _lease: source,
                 imported,
@@ -69,25 +73,34 @@ impl Migration {
     }
 
     pub fn commit(self) -> io::Result<()> {
+        let current = fs::symlink_metadata(&self.original)?;
+        if !current.is_file() || (current.dev(), current.ino()) != self.original_identity {
+            return Err(io::Error::other("QCOW2 disk changed during migration"));
+        }
         let mut backup: OsString = self.original.as_os_str().to_owned();
         backup.push(".riscv64.bak");
         let backup = PathBuf::from(backup);
-        fs::hard_link(&self.original, &backup).map_err(|error| {
-            if error.kind() == io::ErrorKind::AlreadyExists {
-                io::Error::other("backup path is already in use")
-            } else {
-                error
-            }
-        })?;
         let directory = File::open(parent(&self.original))?;
-        if let Err(error) = directory.sync_all() {
-            let _ = fs::remove_file(&backup);
-            return Err(error);
+        let created = match fs::hard_link(&self.original, &backup) {
+            Ok(()) => true,
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => false,
+            Err(error) => return Err(error),
+        };
+        let publish = (|| {
+            let metadata = fs::symlink_metadata(&backup)?;
+            if !metadata.is_file() || (metadata.dev(), metadata.ino()) != self.original_identity {
+                return Err(io::Error::other("backup path is already in use"));
+            }
+            directory.sync_all()?;
+            self.staged
+                .persist(&self.original)
+                .map_err(|error| error.error)?;
+            Ok(())
+        })();
+        if publish.is_err() && created {
+            let _ = fs::remove_file(backup);
         }
-        if let Err(error) = self.staged.persist(&self.original) {
-            let _ = fs::remove_file(&backup);
-            return Err(error.error);
-        }
+        publish?;
         directory.sync_all()
     }
 }
