@@ -10,7 +10,7 @@ make build
 ./assistant-sandbox --dir "$PWD" -c 'pwd; cat /etc/os-release; df -hT "$PWD"'
 ```
 
-默认进入 Bash，也可用 `--shell sh`。基础环境包含 APT、GNU coreutils、Git、Python、Node.js、npm 与 TinyCC。用 `--no-pty --session` 从标准输入执行连续命令。
+默认进入 Bash，也可用 `--shell sh`。基础环境包含 APT、GNU coreutils、Git、Python、Node.js、npm、TinyCC，以及 `ps` 和 `top`。用 `--no-pty --session` 从标准输入执行连续命令。
 
 ## 存储和目录
 

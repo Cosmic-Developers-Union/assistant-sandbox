@@ -2,6 +2,6 @@
 package hostroot
 
 // ArchiveSHA256 identifies the bundled SDK root filesystem.
-const ArchiveSHA256 = "81ec97067077ef6c56744af06f6213b7c1e7c08bce45ea9bf289aafe09112a85"
+const ArchiveSHA256 = "dbb5682e7af17b9ceab3f3ecb3f204c0aa93022f6d03bfaf5a2f7e8531b1a688"
 
-const debianQCOWBytes = 751566848
+const debianQCOWBytes = 754647040

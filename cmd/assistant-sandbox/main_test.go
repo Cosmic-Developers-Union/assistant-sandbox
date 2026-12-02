@@ -150,6 +150,9 @@ test -n "$(git rev-parse HEAD)"
 apt --version >/dev/null
 test -r /proc/sys/kernel/osrelease
 test -r /proc/self/status
+test "$(ps -p "$$" -o comm=)" = bash
+top -b -n 1 >/tmp/top.txt
+grep -q '^top -' /tmp/top.txt
 cd /root/workspace
 printf 'int main(void){return 0;}\n' > /root/workspace/dev.c
 tcc -o /root/workspace/dev /root/workspace/dev.c

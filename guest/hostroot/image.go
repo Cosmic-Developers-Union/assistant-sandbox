@@ -108,7 +108,7 @@ func walkArchive(ctx context.Context, archive []byte, visit func(string, *tar.He
 		"usr/bin/node": false, "usr/bin/python3": false,
 		"usr/lib/assistant-sandbox/assistant-init": false, "usr/lib/x86_64-linux-gnu/libc.so.6": false,
 		"usr/bin/git": false, "usr/bin/npm": false, "usr/bin/tcc": false,
-		"usr/bin/apt": false,
+		"usr/bin/apt": false, "usr/bin/ps": false, "usr/bin/top": false,
 	}
 
 	var total int64
