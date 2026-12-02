@@ -8,9 +8,10 @@ import math
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import unittest
 
-from perf_samples import evaluate_fixture, evaluate_pair_samples, evaluate_samples
+from perf_samples import NATIVE_LATENCY_LIMITS, evaluate_fixture, evaluate_node_repl, evaluate_pair_samples, evaluate_samples
 
 FIXTURE = Path(__file__).with_name("perf-over-threshold.json")
 EVALUATOR = Path(__file__).with_name("perf_samples.py")
@@ -96,6 +97,49 @@ class FixedFailureFixtureTests(unittest.TestCase):
         result = json.loads(completed.stdout)
         self.assertFalse(result["passed"])
         self.assertGreater(result["ratio"], 3.0)
+
+
+class NodeREPLGateTests(unittest.TestCase):
+    def pairs(self) -> list[dict]:
+        return [
+            {
+                "host": {"bench_seconds": 1, "bitwise_seconds": 1},
+                "guest": {
+                    "bench_seconds": 1.5,
+                    "bitwise_seconds": 1.5,
+                    **NATIVE_LATENCY_LIMITS,
+                },
+            }
+            for _ in range(5)
+        ]
+
+    def test_latency_limits_are_inclusive(self) -> None:
+        self.assertTrue(evaluate_node_repl(self.pairs())["passed"])
+
+    def test_startup_regression_fails_even_with_fast_compute(self) -> None:
+        pairs = self.pairs()
+        for pair in pairs[:3]:
+            pair["guest"]["shell_ready_seconds"] = 1.01
+        result = evaluate_node_repl(pairs)
+        self.assertTrue(result["bench"]["passed"])
+        self.assertTrue(result["bitwise"]["passed"])
+        self.assertFalse(result["latency"]["shell_ready_seconds"]["passed"])
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "startup-failure.json"
+            path.write_text(json.dumps({"node_repl_pairs": pairs}))
+            completed = subprocess.run(
+                [sys.executable, str(EVALUATOR), str(path)],
+                capture_output=True, text=True, check=False,
+            )
+        self.assertEqual(completed.returncode, 1, completed.stderr)
+        self.assertFalse(json.loads(completed.stdout)["passed"])
+
+    def test_one_exit_stall_fails_even_with_fast_median(self) -> None:
+        pairs = self.pairs()
+        pairs[0]["guest"]["exit_seconds"] = 4.01
+        result = evaluate_node_repl(pairs)
+        self.assertEqual(result["latency"]["exit_seconds"]["median_seconds"], 2.0)
+        self.assertFalse(result["passed"])
 
 
 if __name__ == "__main__":

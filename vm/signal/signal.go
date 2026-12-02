@@ -127,6 +127,8 @@ type ActionConfig struct {
 const (
 	SigDefault uint64 = 0
 	SigIgnore  uint64 = 1
+
+	saResetHand = 0x80000000
 )
 
 // MaskHow 是 rt_sigprocmask 的 how 参数(SIG_BLOCK/SIG_UNBLOCK/SIG_SETMASK)。
@@ -212,6 +214,11 @@ func (s *State) BlockForHandler(n Number, handlerMask uint64, nodefer bool) (uin
 	if !nodefer {
 		s.blocked |= mask(n)
 	}
+	s.disp.mu.Lock()
+	if action := &s.disp.actions[n]; action.Flags&saResetHand != 0 {
+		action.Handler = SigDefault
+	}
+	s.disp.mu.Unlock()
 	return old, nil
 }
 

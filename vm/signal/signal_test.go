@@ -39,6 +39,21 @@ func TestDefaultActions(t *testing.T) {
 	}
 }
 
+func TestOneShotSignalHandlerResetsDisposition(t *testing.T) {
+	state := newState()
+	if err := state.SetAction(INT, ActionConfig{Handler: 0x1000, Flags: saResetHand}); err != nil {
+		t.Fatal(err)
+	}
+	oldMask, err := state.BlockForHandler(INT, 0, false)
+	if err != nil || oldMask != 0 || state.Mask() != mask(INT) {
+		t.Fatalf("handler entry: previous=%#x current=%#x err=%v", oldMask, state.Mask(), err)
+	}
+	action, err := state.Action(INT)
+	if err != nil || action.Handler != SigDefault {
+		t.Fatalf("one-shot disposition=%+v err=%v", action, err)
+	}
+}
+
 func TestPendingMergeAndDeliverableOrder(t *testing.T) {
 	table := New()
 	table.Spawn(1)

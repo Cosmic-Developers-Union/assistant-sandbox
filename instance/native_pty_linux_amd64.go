@@ -38,7 +38,7 @@ type NativeSession struct {
 	screen  *tty.Terminal
 	done    chan struct{}
 
-	runMu         sync.Mutex
+	runSlot       chan struct{}
 	mu            sync.Mutex
 	closed        bool
 	echo          bool
@@ -82,7 +82,7 @@ func (v *NativeVM) StartSessionSpec(ctx context.Context, spec NativeSessionSpec)
 		return nil, err
 	}
 	env := map[string]string{
-		"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/work",
+		"HOME": "/work",
 		"LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "TERM": "xterm-256color",
 		"PS1": "", "PS2": "", "USER": "sandbox", "LOGNAME": "sandbox",
 	}
@@ -94,6 +94,7 @@ func (v *NativeVM) StartSessionSpec(ctx context.Context, spec NativeSessionSpec)
 	process, err := v.Exec(ctx, NativeExecSpec{
 		Program: spec.Program, Args: spec.Args,
 		Dir: "/work", Env: env, Stdin: slave, Stdout: slave, Stderr: slave,
+		controllingTTY: true,
 	})
 	_ = slave.Close()
 	if err != nil {
@@ -108,8 +109,10 @@ func (v *NativeVM) StartSessionSpec(ctx context.Context, spec NativeSessionSpec)
 	}
 	session := &NativeSession{
 		vm: v, master: master, process: process, screen: screen,
-		done: make(chan struct{}), rows: rows, cols: cols, echo: spec.Echo,
+		done: make(chan struct{}), runSlot: make(chan struct{}, 1),
+		rows: rows, cols: cols, echo: spec.Echo,
 	}
+	go session.pumpOutput()
 	v.mu.Lock()
 	if v.closed {
 		v.mu.Unlock()
@@ -121,7 +124,6 @@ func (v *NativeVM) StartSessionSpec(ctx context.Context, spec NativeSessionSpec)
 	}
 	v.sessions[session] = struct{}{}
 	v.mu.Unlock()
-	go session.pumpOutput()
 	if err := session.initialize(ctx); err != nil {
 		_ = session.Close(context.Background())
 		return nil, err
@@ -223,24 +225,35 @@ func (s *NativeSession) ID() int { return s.process.ID() }
 
 // Write 向客体 PTY 输入字节。
 func (s *NativeSession) Write(data []byte) error {
+	return s.writeContext(context.Background(), data)
+}
+
+func (s *NativeSession) writeContext(ctx context.Context, data []byte) error {
 	s.mu.Lock()
 	closed := s.closed
 	s.mu.Unlock()
 	if closed {
 		return errno.Cancelled
 	}
-	return writeNativePTY(s.master, data)
+	return writeNativePTY(ctx, s.master, data)
 }
 
-func writeNativePTY(file *os.File, data []byte) error {
+func writeNativePTY(ctx context.Context, file *os.File, data []byte) error {
 	for len(data) > 0 {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		written, err := file.Write(data)
 		if written > 0 {
 			data = data[written:]
 		}
 		if err != nil {
 			if errors.Is(err, unix.EAGAIN) || errors.Is(err, unix.EWOULDBLOCK) {
-				time.Sleep(5 * time.Millisecond)
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-time.After(5 * time.Millisecond):
+				}
 				continue
 			}
 			return err
@@ -313,8 +326,15 @@ func (s *NativeSession) runScript(ctx context.Context, script string) (string, i
 	if strings.IndexByte(script, 0) >= 0 {
 		return "", 0, fmt.Errorf("native session script contains NUL: %w", errno.Invalid)
 	}
-	s.runMu.Lock()
-	defer s.runMu.Unlock()
+	select {
+	case s.runSlot <- struct{}{}:
+		defer func() { <-s.runSlot }()
+	case <-ctx.Done():
+		return "", 0, ctx.Err()
+	}
+	if err := ctx.Err(); err != nil {
+		return "", 0, err
+	}
 	if s.exited() {
 		return "", 0, errNativeBashExited
 	}
@@ -324,12 +344,18 @@ func (s *NativeSession) runScript(ctx context.Context, script string) (string, i
 			break
 		}
 	}
-	file, err := os.CreateTemp(filepath.Join(s.vm.root, "work"), ".assistant-run-*")
+	work, err := s.vm.files.OpenRoot("work")
+	if err != nil {
+		return "", 0, fmt.Errorf("open native session work directory: %w", err)
+	}
+	defer func() { _ = work.Close() }()
+	token := rand.Text()
+	name := ".assistant-run-" + token
+	file, err := work.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return "", 0, fmt.Errorf("create native session script: %w", err)
 	}
-	name := file.Name()
-	defer func() { _ = os.Remove(name) }()
+	defer func() { _ = work.Remove(name) }()
 	if !strings.HasSuffix(script, "\n") {
 		script += "\n"
 	}
@@ -340,12 +366,11 @@ func (s *NativeSession) runScript(ctx context.Context, script string) (string, i
 	if err := file.Close(); err != nil {
 		return "", 0, fmt.Errorf("close native session script: %w", err)
 	}
-	token := rand.Text()
-	guestPath := "/work/" + filepath.Base(name)
+	guestPath := "/work/" + name
 	start := []byte(nativeSessionStart + token + "\x07")
 	endPrefix := []byte(nativeSessionEnd + token + ":")
 	command := fmt.Sprintf("printf '\\033]8;;assistant-start:%s\\007'; . '%s'; __assistant_status=$?; disown -a >/dev/null 2>&1; printf '\\033]8;;assistant-end:%s:%%d\\007' \"$__assistant_status\"\n", token, guestPath, token)
-	if err := s.Write([]byte(command)); err != nil {
+	if err := s.writeContext(ctx, []byte(command)); err != nil {
 		return "", 0, err
 	}
 	var output bytes.Buffer
@@ -355,8 +380,13 @@ func (s *NativeSession) runScript(ctx context.Context, script string) (string, i
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 				_ = s.Interrupt()
 			}
-			if s.exited() {
-				return output.String(), 0, errNativeBashExited
+			if errors.Is(err, errno.BadHandle) {
+				state, waitErr := s.Wait(ctx)
+				data := output.Bytes()
+				if _, after, ok := bytes.Cut(data, start); ok {
+					data = after
+				}
+				return string(data), state.Code, waitErr
 			}
 			return output.String(), 0, err
 		}

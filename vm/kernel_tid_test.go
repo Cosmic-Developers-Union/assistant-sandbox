@@ -112,8 +112,8 @@ func TestClearTidAtExitWritesAndWakes(t *testing.T) {
 		if write.address != address {
 			t.Fatalf("写零地址=%#x want %#x", write.address, address)
 		}
-		if len(write.content) != 8 {
-			t.Fatalf("写零长度=%d want 8", len(write.content))
+		if len(write.content) != 4 {
+			t.Fatalf("写零长度=%d want 4", len(write.content))
 		}
 		for i, b := range write.content {
 			if b != 0 {

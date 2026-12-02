@@ -62,15 +62,15 @@ func (h *handle) Read(p []byte) (int, error) {
 		}
 		return 0, errno.Wrap(errno.NotSupported, "命名管道读写等待尚未接入")
 	}
-	if h.off >= int64(len(h.node.data)) {
+	if h.off >= h.node.size() {
 		return 0, io.EOF
 	}
 	if h.off < 0 {
 		return 0, errno.Invalid
 	}
-	n := copy(p, h.node.data[h.off:])
+	n, err := h.node.readContent(p[:min(int64(len(p)), h.node.size()-h.off)], h.off)
 	h.off += int64(n)
-	return n, nil
+	return n, err
 }
 
 func (h *handle) Write(p []byte) (int, error) {
@@ -93,7 +93,7 @@ func (h *handle) Write(p []byte) (int, error) {
 		return 0, errno.BadHandle
 	}
 	if h.appendMode {
-		h.off = int64(len(h.node.data))
+		h.off = h.node.size()
 	}
 	if h.off < 0 {
 		return 0, errno.Invalid
@@ -104,9 +104,9 @@ func (h *handle) Write(p []byte) (int, error) {
 	if limit := int64(h.fs.maxBytes) - h.off; limit < allowed {
 		allowed = limit
 	}
-	if h.fs.maxTotalBytes > 0 {
-		used := h.fs.usedBytes() - int64(len(h.node.data))
-		if limit := h.fs.maxTotalBytes - used - h.off; limit < allowed {
+	if h.fs.st.maxTotalBytes > 0 {
+		used := h.fs.usedBytes() - h.node.size()
+		if limit := h.fs.st.maxTotalBytes - used - h.off; limit < allowed {
 			allowed = limit
 		}
 	}
@@ -116,18 +116,14 @@ func (h *handle) Write(p []byte) (int, error) {
 		}
 		return 0, errno.NoSpace
 	}
-	end := h.off + allowed
-	if end > int64(len(h.node.data)) {
-		grown := make([]byte, end)
-		copy(grown, h.node.data)
-		h.node.data = grown
-	}
-	n := copy(h.node.data[h.off:], p[:allowed])
+	n, err := h.fs.writeContent(h.node, p[:allowed], h.off)
 	h.off += int64(n)
-	now := h.fs.now()
-	h.node.mtime = now
-	h.node.atime = now
-	return n, nil
+	if n > 0 {
+		now := h.fs.now()
+		h.node.mtime = now
+		h.node.atime = now
+	}
+	return n, err
 }
 
 // ReadAt 在绝对偏移读取,不移动句柄游标(pread 语义;mmap 的文件
@@ -142,10 +138,10 @@ func (h *handle) ReadAt(p []byte, off int64) (int, error) {
 	if h.node.kind == kindDir {
 		return 0, errno.IsDirectory
 	}
-	if off >= int64(len(h.node.data)) {
+	if off >= h.node.size() {
 		return 0, nil
 	}
-	return copy(p, h.node.data[off:]), nil
+	return h.node.readContent(p[:min(int64(len(p)), h.node.size()-off)], off)
 }
 
 // WriteAt 在绝对偏移写入,不移动句柄游标(pwrite 语义;共享映射的
@@ -176,26 +172,22 @@ func (h *handle) WriteAt(p []byte, off int64) (int, error) {
 	if limit := int64(h.fs.maxBytes) - off; limit < allowed {
 		allowed = limit
 	}
-	if h.fs.maxTotalBytes > 0 {
-		used := h.fs.usedBytes() - int64(len(h.node.data))
-		if limit := h.fs.maxTotalBytes - used - off; limit < allowed {
+	if h.fs.st.maxTotalBytes > 0 {
+		used := h.fs.usedBytes() - h.node.size()
+		if limit := h.fs.st.maxTotalBytes - used - off; limit < allowed {
 			allowed = limit
 		}
 	}
 	if allowed <= 0 {
 		return 0, errno.NoSpace
 	}
-	end := off + allowed
-	if end > int64(len(h.node.data)) {
-		grown := make([]byte, end)
-		copy(grown, h.node.data)
-		h.node.data = grown
+	n, err := h.fs.writeContent(h.node, p[:allowed], off)
+	if n > 0 {
+		now := h.fs.now()
+		h.node.mtime = now
+		h.node.atime = now
 	}
-	n := copy(h.node.data[off:], p[:allowed])
-	now := h.fs.now()
-	h.node.mtime = now
-	h.node.atime = now
-	return n, nil
+	return n, err
 }
 
 // Readable 报告句柄是否以读方式打开。
@@ -222,7 +214,7 @@ func (h *handle) Seek(offset int64, whence int) (int64, error) {
 	if h.node.kind == kindDir {
 		return h.seekDirectoryLocked(offset, whence)
 	}
-	size := int64(len(h.node.data))
+	size := h.node.size()
 	h.fs.st.mu.RUnlock()
 	switch whence {
 	case 0:
@@ -325,21 +317,19 @@ func (h *handle) Truncate(size int64) error {
 	if !h.writable || size < 0 {
 		return errno.Invalid
 	}
-	if size > int64(len(h.node.data)) {
+	if size > h.node.size() {
 		if size > int64(h.fs.maxBytes) {
 			return errno.NoSpace
 		}
-		if h.fs.maxTotalBytes > 0 {
-			used := h.fs.usedBytes() - int64(len(h.node.data))
-			if used+size > h.fs.maxTotalBytes {
+		if h.fs.st.maxTotalBytes > 0 {
+			used := h.fs.usedBytes() - h.node.size()
+			if used+size > h.fs.st.maxTotalBytes {
 				return errno.NoSpace
 			}
 		}
-		grown := make([]byte, size)
-		copy(grown, h.node.data)
-		h.node.data = grown
-	} else {
-		h.node.data = h.node.data[:size]
+	}
+	if err := h.fs.resizeContent(h.node, size); err != nil {
+		return err
 	}
 	now := h.fs.now()
 	h.node.mtime = now
@@ -460,7 +450,7 @@ func (i fileInfo) Size() int64 {
 	case kindSymlink:
 		return int64(len(i.node.target))
 	default:
-		return int64(len(i.node.data))
+		return i.node.size()
 	}
 }
 func (i fileInfo) Mode() stdfs.FileMode { return i.node.mode }

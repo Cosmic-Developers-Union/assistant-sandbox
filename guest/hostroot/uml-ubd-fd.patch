@@ -1,0 +1,192 @@
+--- a/arch/um/drivers/ubd.h
++++ b/arch/um/drivers/ubd.h
+@@ -14,6 +14,16 @@
+ extern int ubd_read_poll(int timeout);
+ extern int ubd_write_poll(int timeout);
+ 
++enum ubd_fd_operation {
++	UBD_FD_READ,
++	UBD_FD_WRITE,
++	UBD_FD_FLUSH,
++	UBD_FD_ZERO,
++};
++
++extern int ubd_fd_io(int fd, enum ubd_fd_operation op,
++		     unsigned long long offset, unsigned int length, char *buffer);
++
+ #define UBD_REQ_BUFFER_SIZE 64
+ 
+ #endif
+--- a/arch/um/drivers/ubd_kern.c
++++ b/arch/um/drivers/ubd_kern.c
+@@ -57,6 +57,7 @@
+ 
+ struct io_thread_req {
+ 	struct request *req;
++	bool fd_backed;
+ 	int fds[2];
+ 	unsigned long offsets[2];
+ 	unsigned long long offset;
+@@ -484,6 +485,17 @@
+ 
+ __uml_exitcall(kill_io_thread);
+ 
++/* A launcher may provide an already-connected block service. */
++static int ubd_backing_fd(const char *file, unsigned long long *size)
++{
++	int fd;
++
++	if (sscanf(file, "blockfd-%d-%llu", &fd, size) != 2 || fd < 3 ||
++	    !*size || (*size & (SECTOR_SIZE - 1)))
++		return -1;
++	return fd;
++}
++
+ static inline int ubd_file_size(struct ubd *ubd_dev, __u64 *size_out)
+ {
+ 	char *file;
+@@ -497,6 +509,11 @@
+ 	unsigned long long size;
+ 	int sector_size;
+ 	int bitmap_offset;
++
++	if (ubd_backing_fd(ubd_dev->file, &size) >= 0) {
++		*size_out = size;
++		return 0;
++	}
+ 
+ 	if (ubd_dev->file && ubd_dev->cow.file) {
+ 		file = ubd_dev->cow.file;
+@@ -720,8 +737,19 @@
+ 	char **back_ptr;
+ 	int err, create_cow, *create_ptr;
+ 	int fd;
++	unsigned long long size;
+ 
+ 	ubd_dev->openflags = ubd_dev->boot_openflags;
++	fd = ubd_backing_fd(ubd_dev->file, &size);
++	if (fd >= 0) {
++		if (ubd_dev->cow.file != NULL)
++			return -EINVAL;
++		fd = os_dup_file(fd);
++		if (fd < 0)
++			return fd;
++		ubd_dev->fd = fd;
++		return 0;
++	}
+ 	create_cow = 0;
+ 	create_ptr = (ubd_dev->cow.file != NULL) ? &create_cow : NULL;
+ 	back_ptr = ubd_dev->no_cow ? NULL : &ubd_dev->cow.file;
+@@ -1241,6 +1269,7 @@
+ 		return NULL;
+ 
+ 	io_req->req = req;
++	io_req->fd_backed = !strncmp(dev->file, "blockfd-", 8);
+ 	if (dev->cow.file)
+ 		io_req->fds[0] = dev->cow.fd;
+ 	else
+@@ -1411,12 +1440,50 @@
+ 	return map_error(0);
+ }
+ 
++static void do_fd_io(struct io_thread_req *req, struct io_desc *desc)
++{
++	enum ubd_fd_operation op;
++	unsigned int length = 0;
++	char *buffer = NULL;
++
++	switch (req_op(req->req)) {
++	case REQ_OP_READ:
++		op = UBD_FD_READ;
++		break;
++	case REQ_OP_WRITE:
++		op = UBD_FD_WRITE;
++		break;
++	case REQ_OP_FLUSH:
++		op = UBD_FD_FLUSH;
++		break;
++	case REQ_OP_DISCARD:
++	case REQ_OP_WRITE_ZEROES:
++		op = UBD_FD_ZERO;
++		break;
++	default:
++		req->error = BLK_STS_NOTSUPP;
++		return;
++	}
++	if (op != UBD_FD_FLUSH) {
++		length = desc->length;
++		buffer = desc->buffer;
++	}
++	req->error = map_error(-ubd_fd_io(req->fds[0], op, req->offset,
++					 length, buffer));
++	req->offset += length;
++}
++
+ static void do_io(struct io_thread_req *req, struct io_desc *desc)
+ {
+ 	char *buf = NULL;
+ 	unsigned long len;
+ 	int n, nsectors, start, end, bit;
+ 	__u64 off;
++
++	if (req->fd_backed) {
++		do_fd_io(req, desc);
++		return;
++	}
+ 
+ 	/* FLUSH is really a special case, we cannot "case" it with others */
+ 
+--- a/arch/um/drivers/ubd_user.c
++++ b/arch/um/drivers/ubd_user.c
+@@ -76,3 +76,51 @@
+ 	return poll(&kernel_pollfd, 1, timeout);
+ }
+ 
++
++static int transfer(int fd, void *buffer, unsigned int length, int writing)
++{
++	char *next = buffer;
++	ssize_t n;
++
++	while (length) {
++		if (writing)
++			CATCH_EINTR(n = send(fd, next, length, MSG_NOSIGNAL));
++		else
++			CATCH_EINTR(n = read(fd, next, length));
++		if (n < 0)
++			return -errno;
++		if (n == 0)
++			return -EIO;
++		next += n;
++		length -= n;
++	}
++	return 0;
++}
++
++int ubd_fd_io(int fd, enum ubd_fd_operation op, unsigned long long offset,
++	      unsigned int length, char *buffer)
++{
++	struct {
++		uint64_t offset;
++		uint32_t length;
++		uint32_t operation;
++	} request = {
++		htole64(offset), htole32(length), htole32(op)
++	};
++	uint32_t response;
++	int err;
++
++	err = transfer(fd, &request, sizeof(request), 1);
++	if (!err && op == UBD_FD_WRITE)
++		err = transfer(fd, buffer, length, 1);
++	if (!err)
++		err = transfer(fd, &response, sizeof(response), 0);
++	if (err)
++		return err;
++	response = le32toh(response);
++	if (response)
++		return -response;
++	if (op == UBD_FD_READ)
++		return transfer(fd, buffer, length, 0);
++	return 0;
++}

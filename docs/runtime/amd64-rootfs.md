@@ -1,6 +1,6 @@
 # linux/amd64 客体根文件系统（X03）
 
-固定资产为 [`guest/hostroot/rootfs-amd64.tar.gz`](../../guest/hostroot/rootfs-amd64.tar.gz)，
+固定资产为 [`guest/hostroot/rootfs-amd64.tar.zst`](../../guest/hostroot/rootfs-amd64.tar.zst)，
 清单为同目录 `rootfs-amd64.manifest`，APK 版本与 sha256 锁为
 `APKS.sha256`。
 
@@ -14,33 +14,34 @@
 | Bash | `5.2.37-r0`，APK sha256 `8218982214f1b51f520d282b0c81d654846e974ce009e758acc6187bd64fe228` |
 | musl | `1.2.5-r13`，APK sha256 `359890bc7c4dc5fee7a85192de60a471c987e4664767288578beca60a44db2c8` |
 | BusyBox | `1.37.0-r20`，APK sha256 `7cc34c2dda2520b456ab4a55abc37fe245ac90f98ab9f1c7a9be3aec035df48e` |
-| `assistant-init` | 静态 Go linux/amd64 helper，sha256 `2d780fe96b8b44da3c4bc604c28e67f4d2df146a9023d50fee79bd83d2806da3` |
-| 根文件系统归档 | sha256 `47ee80d8292f48036698d383eafbfca20764e7cd978eab2d674b536a0e1cab2a`，43,693,759 字节 |
+| Git / npm / TinyCC / apk-tools | `2.49.1-r0` / `11.6.4-r0` / `0.9.27_git20250106-r0` / `2.14.13-r0` |
+| `assistant-init` | 静态 Go linux/amd64 helper，sha256 `b1963915824944ecf3e4ce157b8c9b5a1c3e8264d17bb3780a4fea8bf8422166` |
+| 根文件系统归档 | sha256 `7a6a5ea55325942b6966f3446c9c83a1405ab82001a1306346e5d6125db91ec0`，52,039,418 字节 |
 
-所有 APK 来自固定仓库
-`https://dl-cdn.alpinelinux.org/alpine/v3.22/main/x86_64/`；完整 38 项直接/
-传递依赖及逐个 sha256 见 `APKS.sha256`。构建脚本先下载并校验每个 APK，
+APK 来自 Alpine v3.22 的 `main` 和 `community` x86_64 仓库。
+完整 53 项直接和传递依赖及逐个 sha256 见 `APKS.sha256`。构建脚本先下载并校验每个 APK，
 再以 `apk add --no-network --allow-untrusted` 安装，避免依赖解析漂移。
 
 ## 可重复构建
 
 ```sh
-guest/hostroot/build.sh /tmp/opencode/hostroot-a.tar.gz
-guest/hostroot/build.sh /tmp/opencode/hostroot-b.tar.gz
-sha256sum /tmp/opencode/hostroot-a.tar.gz /tmp/opencode/hostroot-b.tar.gz
-cmp /tmp/opencode/hostroot-a.tar.gz /tmp/opencode/hostroot-b.tar.gz
+guest/hostroot/build.sh /tmp/opencode/hostroot-a.tar.zst
+guest/hostroot/build.sh /tmp/opencode/hostroot-b.tar.zst
+sha256sum /tmp/opencode/hostroot-a.tar.zst /tmp/opencode/hostroot-b.tar.zst
+cmp /tmp/opencode/hostroot-a.tar.zst /tmp/opencode/hostroot-b.tar.zst
 ```
 
-两次独立构建实测：
+归档的固定摘要为
 
 ```text
-47ee80d8292f48036698d383eafbfca20764e7cd978eab2d674b536a0e1cab2a  hostroot-a.tar.gz
-47ee80d8292f48036698d383eafbfca20764e7cd978eab2d674b536a0e1cab2a  hostroot-b.tar.gz
+7a6a5ea55325942b6966f3446c9c83a1405ab82001a1306346e5d6125db91ec0  hostroot-a.tar.zst
 ```
 
 脚本固定 Docker 镜像摘要、APK 文件、`/etc/hostname`、`/etc/hosts`、
 空 `/etc/resolv.conf`，并以 GNU tar 的排序路径、零 mtime、数字 owner/group
-和 `gzip -n` 生成归档。容器 ID、Docker 元数据与随机时间不进入资产。
+和 `zstd -T1 -3 --check` 生成归档。复建使用 Zstandard 1.5.7。
+容器 ID、Docker 元数据与随机时间不进入资产。可信 init 位于归档的首个文件，
+能力探测只需解出该文件。VM 创建将已核对摘要的归档一次流式校验并解包。
 
 ## ELF、加载器与共享库核对
 
@@ -76,8 +77,9 @@ shell-ok
 
 镜像内 `/usr/bin/assistant-init` 由 `guest/hostroot/init/main.go` 以
 `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 -trimpath -ldflags '-s -w -buildid='`
-静态构建。父进程创建 namespace 后启动该 helper；helper 在受信控制面
-完成 mount 传播检查、bind/pivot_root、旧根脱离、`/proc` 挂载，并显式
+静态构建。父进程从校验后的镜像读取二进制并密封在 memfd 中，从该描述符
+启动受信 helper。helper 复制共享 tmpfs 的挂载树，切换到独立的 guest 根，
+脱离旧根并挂载 `/proc`，同时显式
 bind `/dev/null`、`zero`、`full`、`random`、`urandom`，并把 `/dev/tty`
 链接到当前控制终端描述符；显式 PTY 会话在 exec 前获取 controlling terminal。
 随后设置
@@ -89,12 +91,12 @@ guest hostname、`no_new_privs`、清空 bounding/effective capabilities、
 cgroup，再放行隔离初始化。控制管道设置 CLOEXEC；helper 报告 READY 后
 `execve` 客体程序，父进程观察到管道 EOF 才返回成功，避免信号在 exec
 前丢失。配置出站策略时，同一 helper 以 `netproxy` 模式启动客体 HTTP
-代理，经私有 Unix socket 把目标交给父进程裁决。
+代理，经独立私有 tmpfs 里的 Unix socket 把目标交给父进程裁决。
 
 ## 损坏镜像
 
 Go 包 `guest/hostroot` 在 linux/amd64 构建中嵌入归档，并在解包前校验
-固定 sha256、gzip/tar 完整性和必需文件。测试
+固定 sha256、Zstandard/tar 完整性和必需文件。测试
 `TestCorruptArchiveFailsBeforeExtraction` 确认损坏输入返回
 `ErrInvalidArchive` 且目标目录保持为空；原生后端启动将复用同一校验，
 不会在镜像损坏时退回宿主解释器。
@@ -108,6 +110,7 @@ go test ./guest/hostroot -count=1 -v
 - Node.js：MIT；APK 与源码许可说明见 <https://nodejs.org/en/about>。
 - CPython 与 pyc：PSF-2.0；见 <https://docs.python.org/3/license.html>。
 - Bash：GPL-3.0-or-later；Readline：GPL-3.0-or-later。
+- Git 和 apk-tools 使用 GPL-2.0-only，npm 使用 Artistic-2.0，TinyCC 使用 LGPL-2.1-or-later。
 - BusyBox：GPL-2.0-only；musl：MIT。
 - ICU 76.1：Unicode-3.0；OpenSSL 3.5：Apache-2.0；bzip2：bzip2 license。
 - zlib：Zlib；Expat、c-ares、nghttp2、libffi、simdutf：MIT。

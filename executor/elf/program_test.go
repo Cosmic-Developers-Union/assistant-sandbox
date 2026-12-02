@@ -617,8 +617,8 @@ func TestHeapGrowsAndShrinks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if after != start+memory.PageSize {
-		t.Fatalf("增长后 break=%#x want %#x", after, start+memory.PageSize)
+	if after != start+1 {
+		t.Fatalf("增长后 break=%#x want %#x", after, start+1)
 	}
 	if !hasRegion(t, space, "heap") {
 		t.Fatalf("堆映射没有出现: %+v", regionNames(t, space))
@@ -1152,14 +1152,13 @@ func buildSigactionImage(t *testing.T, program []uint32, set [8]byte, action [32
 
 func TestRealELFRegistersSignalDisposition(t *testing.T) {
 	// 数据区:偏移 0 是 sigset(屏蔽 USR2=12),偏移 0x10 是 sigaction
-	// (handler 0xCAFE、SA_SIGINFO|SA_RESTORER、restorer 0x9000)。
+	// (handler 0xCAFE、SA_SIGINFO)。
 	var set [8]byte
 	binary.LittleEndian.PutUint64(set[0:], 1<<(12-1))
 	var action [32]byte
 	binary.LittleEndian.PutUint64(action[0:], 0xCAFE)
-	binary.LittleEndian.PutUint64(action[8:], 0x04000004) // SA_RESTORER|SA_SIGINFO
+	binary.LittleEndian.PutUint64(action[8:], 0x00000004) // SA_SIGINFO
 	binary.LittleEndian.PutUint64(action[16:], 1<<(10-1))
-	binary.LittleEndian.PutUint64(action[24:], 0x9000)
 
 	guestProgram := []uint32{
 		0x00A00513, // li a0, 10 (SIGUSR1)
@@ -1197,7 +1196,7 @@ func TestRealELFRegistersSignalDisposition(t *testing.T) {
 	}
 	// 真实 ELF 经完整栈(adaper→handler→端口)登记的处置与屏蔽。
 	registered := stub.actions[signal.USR1]
-	if registered.Handler != 0xCAFE || registered.Flags != 0x04000004 || registered.Restorer != 0x9000 || registered.Mask != 1<<9 {
+	if registered.Handler != 0xCAFE || registered.Flags != 0x00000004 || registered.Mask != 1<<9 {
 		t.Fatalf("ELF 登记的处置=%+v", registered)
 	}
 	if stub.mask != 1<<(12-1) {
@@ -1288,9 +1287,14 @@ func TestRealELFDeliversSignalHandlerAndReturns(t *testing.T) {
 
 // TestRealELFForkParentChildReturnValues 用真实 RISC-V ELF 验证 fork
 // 复制语义:clone(SIGCHLD) 后父进程拿到子 PID、子进程拿到 0;
-// 子进程以 33 退出,父进程 waitid 读回 si_status 并以之退出。
+// 子进程继承堆边界后以 33 退出,父进程经 waitid 返回该状态。
 func TestRealELFForkParentChildReturnValues(t *testing.T) {
 	image := buildSigactionImage(t, []uint32{
+		0x000134B7, // lui s1, 0x13
+		0x02048493, // addi s1, s1, 32
+		0x00048513, // mv a0, s1
+		0x0D600893, // li a7, 214 (brk)
+		0x00000073, // ecall
 		0x01100513, // li a0, 17 (SIGCHLD)
 		0x00000593, // li a1, 0
 		0x00000613, // li a2, 0
@@ -1311,7 +1315,11 @@ func TestRealELFForkParentChildReturnValues(t *testing.T) {
 		0x00028513, // mv a0, t0
 		0x05D00893, // li a7, 93 (exit)
 		0x00000073, // ecall
-		// 子进程:以 33 退出
+		// 子进程:只有继承了 brk 才以 33 退出。
+		0x00000513, // li a0, 0
+		0x0D600893, // li a7, 214 (brk)
+		0x00000073, // ecall
+		0x00951463, // bne a0, s1, +8
 		0x02100513, // li a0, 33
 		0x05D00893, // li a7, 93 (exit)
 		0x00000073, // ecall

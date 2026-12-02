@@ -23,6 +23,10 @@ type kernelProcfs struct {
 
 const cgroupPath = "/assistant-sandbox"
 
+var procMountEscape = strings.NewReplacer(
+	`\`, `\134`, " ", `\040`, "\t", `\011`, "\n", `\012`,
+)
+
 const (
 	namespaceCgroup = "cgroup"
 	namespaceIPC    = "ipc"
@@ -78,13 +82,7 @@ func (p kernelProcfs) SystemFiles(ctx context.Context) (map[string][]byte, error
 	for index := 0; index < p.machine.cpus; index++ {
 		fmt.Fprintf(&cpu, "processor\t: %d\nmodel name\t: Assistant Sandbox RV64GC\nisa\t\t: rv64imafdc\nmmu\t\t: none\n\n", index)
 	}
-	var mounts strings.Builder
-	for _, point := range p.machine.mounts.Points() {
-		fmt.Fprintf(&mounts, "sandbox %s vmfs rw 0 0\n", point)
-	}
-	if p.machine.shm != nil {
-		fmt.Fprintf(&mounts, "tmpfs /dev/shm tmpfs rw,nosuid,nodev 0 0\n")
-	}
+	mounts, _ := p.MountFiles()
 	monotonic, err := p.machine.clock.Monotonic(ctx)
 	if err != nil {
 		return nil, err
@@ -118,11 +116,36 @@ func (p kernelProcfs) SystemFiles(ctx context.Context) (map[string][]byte, error
 	return map[string][]byte{
 		"meminfo": []byte(meminfo),
 		"cpuinfo": []byte(cpu.String()),
-		"mounts":  []byte(mounts.String()),
+		"mounts":  []byte(mounts),
 		"stat":    []byte(stat.String()),
 		"uptime":  fmt.Appendf(nil, "%.2f %.2f\n", uptime, uptime),
 		"loadavg": fmt.Appendf(nil, "0.00 0.00 0.00 %d/%d %d\n", running, len(processes), lastPID),
 	}, nil
+}
+
+func (p kernelProcfs) MountFiles() (string, string) {
+	var mounts, mountinfo strings.Builder
+	table := p.machine.mounts.MountTable()
+	var dev int
+	write := func(id, parent int, point, source, fstype, options string) {
+		point = procMountEscape.Replace(point)
+		fmt.Fprintf(&mounts, "%s %s %s %s 0 0\n", source, point, fstype, options)
+		fmt.Fprintf(&mountinfo, "%d %d 0:0 / %s %s - %s %s %s\n", id, parent, point, options, fstype, source, options)
+	}
+	for _, entry := range table {
+		options := "rw"
+		if entry.ReadOnly {
+			options = "ro"
+		}
+		write(entry.ID, entry.Parent, entry.Point, "sandbox", "vmfs", options)
+		if entry.Point == "/dev" {
+			dev = entry.ID
+		}
+	}
+	if p.machine.shm != nil {
+		write(len(table)+1, dev, "/dev/shm", "tmpfs", "tmpfs", "rw,nosuid,nodev")
+	}
+	return mounts.String(), mountinfo.String()
 }
 
 func (p kernelProcfs) Processes(ctx context.Context) ([]procfs.Entry, error) {

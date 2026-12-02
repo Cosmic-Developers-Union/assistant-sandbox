@@ -328,13 +328,16 @@ func (t *Terminal) Closed() bool {
 func (t *Terminal) DrainContext(ctx context.Context) ([]byte, error) {
 	for {
 		t.mu.Lock()
+		if len(t.out) > 0 {
+			out := t.out
+			t.out = nil
+			t.mu.Unlock()
+			t.notify()
+			return out, nil
+		}
 		if t.closed {
 			t.mu.Unlock()
 			return nil, errno.BadHandle
-		}
-		if len(t.out) > 0 {
-			t.mu.Unlock()
-			return t.Drain(), nil
 		}
 		t.mu.Unlock()
 		if _, err := t.wake.Wait(ctx, func() (bool, wait.Reason, error) {
@@ -343,7 +346,9 @@ func (t *Terminal) DrainContext(ctx context.Context) ([]byte, error) {
 			t.mu.Unlock()
 			return ready, wait.Data, nil
 		}); err != nil {
-			return nil, err
+			if !t.Closed() {
+				return nil, err
+			}
 		}
 	}
 }

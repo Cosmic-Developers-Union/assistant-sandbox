@@ -6,31 +6,26 @@
 
 ## 1. 安装工具链
 
-需要 Go 版本与 [go.mod](../go.mod) 的 `go` 指令一致;CI 经
-`setup-go` 的 `go-version-file` 安装。Linux 默认构建还要求 C++17
-编译器(`g++`)以启用批量整数执行核心;无 C++ 编译器时可用
-`CGO_ENABLED=0 make build` 退回纯 Go。检查:
+使用 [go.mod](../go.mod) 声明的 Go 版本。Linux 构建还需要 C++17
+编译器（`g++`）。可用 `make toolchain` 检查 Go 版本。
 
-```sh
-make toolchain
-```
-
-构建 CLI:
+在仓库根目录构建 CLI。
 
 ```sh
 make build
 ```
 
-产物为 `assistant-sandbox`。CLI 默认 `--backend=auto`：在具备
-user/mount/PID/net/IPC/UTS/cgroup namespace、seccomp 与可写 cgroup v2
-委派的 linux/amd64 宿主上，自动选择原生 amd64 后端并使用镜像内
-ELF64/x86-64 Bash、Node 与 Python；其他平台或能力缺失时回退到内嵌
-riscv64 Linux ABI VM。`--backend=riscv64` 可显式保留兼容入口，
-`--backend=linux/amd64` 在能力缺失时明确失败。实际后端可通过
-`--debug` 或客体环境变量 `ASSISTANT_SANDBOX_BACKEND` 查询。
+产物为 `assistant-sandbox`。在 Linux x86-64 上，默认开发配置优先使用原生
+后端，运行镜像内的 x86-64 Bash、Node 与 Python。普通用户可运行原生后端，
+前提是当前会话允许创建 user namespace、使用 fd 挂载 API、安装 seccomp
+过滤器，并能访问可写的 cgroup v2 委派。
 
-`make build` 在 Linux 上生成静态链接的 C++ 加速 CLI;`CGO_ENABLED=0`
-构建不带 C++ 快速路径,适合无可移植 C++ 工具链的环境。
+原生隔离能力缺失时，默认 Bash、交互终端和使用临时工作区的单次命令可以
+自动使用内嵌的 x86-64 用户态内核。宿主目录挂载、严格 W^X 或用户态内核
+无法启动时使用现有兼容路径。自动回退到 RISC-V 会显示性能警告及原因。
+`--backend=linux/amd64` 要求 namespace 原生后端，`--backend=riscv64` 直接选择兼容后端。
+其他平台、严格 W^X 和 `--tools=minimal` 默认使用 RISC-V。交互启动行
+和客体环境变量 `ASSISTANT_SANDBOX_BACKEND` 均显示实际后端。
 
 ## 2. 创建 VM 并运行 Bash
 
@@ -50,8 +45,10 @@ VM 默认 2 个 CPU、4 GiB 内存。`--cpus` 支持 1–8,`--memory` 支持
 ./assistant-sandbox --cpus 4 --memory 1.5g -c 'nproc; free -h'
 ```
 
-`--dir` 只挂载显式授权的宿主工作区;省略 `--dir` 时 `/work` 是临时
-内存目录,不会把当前目录映射进 VM。单次命令执行结束后 CLI 负责
+默认会话的系统修改和 `/work` 随会话退出丢弃。用 `--disk IMAGE` 指定持久系统盘，用
+`--disk /mnt/data=IMAGE` 挂载独立的数据盘。amd64 的系统盘和附加盘支持 ext4 和单设备 Btrfs。
+`--dir DIR` 将宿主目录独立挂载到 `/work`，可通过客体的 `/proc/self/mountinfo` 确认。
+写入共享目录会直接保存到宿主。单次命令执行结束后 CLI 负责
 Shutdown。持续会话使用 `--session` 运行一个原生 shell 进程,或用
 下方 Go API。
 

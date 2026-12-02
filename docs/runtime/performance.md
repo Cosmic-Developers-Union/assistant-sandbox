@@ -183,7 +183,27 @@ Node 22.18.0 REPL 为 0.813 秒。客体输出 `666666661666.567`，下一条
 提示符输入 `s` 可读回相同值。REPL 顶层绑定在循环结束后仍可访问，
 V8 为这个循环生成的代码涉及数值对象分配和垃圾回收。
 
-## linux/amd64 原生后端 3× 门禁（X12）
+## linux/amd64 原生后端性能门禁（X12）
+
+`testdata/release/perf-node-check.py` 按 host/guest、guest/host 顺序交替执行
+五对真实 PTY 会话。每对分别测量 `Math.sqrt` 与 1 亿次整数异或循环。测试
+核对计算结果，并在运行 JavaScript 时发出 Ctrl-C，验证 Node 恢复提示符、
+`.exit` 返回 Bash，以及 Bash 仍能执行命令。
+
+| 原生默认 CLI 阶段 | 中位数上限 | 单次上限 |
+| --- | ---: | ---: |
+| 启动 CLI 到 Bash 提示符 | 1.00 s | 2.00 s |
+| 输入 `node` 到 Node 提示符 | 0.30 s | 0.60 s |
+| 启动 CLI 到首个 Node 提示符 | 1.25 s | 2.50 s |
+| Ctrl-C 到恢复 Node 提示符 | 2.00 s | 4.00 s |
+| 中断后输入 `.exit` 到 Bash 提示符 | 2.00 s | 4.00 s |
+
+两个 REPL 循环与六个 Python/Node 场景继续使用客体/宿主中位数比值
+上限 3×。六个场景在已启动的客体 Bash 中逐次启动解释器。原生 CI
+另用显式 RISC-V 回归 Ctrl-C 后退出，要求 Bash 在 3 秒内就绪，
+输入 `node` 后在 10 秒内看到 Node 提示符。
+
+### 2026-11-27 历史基线
 
 2026-11-27 在 AMD Ryzen 7 5700G（16 逻辑 CPU、8 物理核心、
 Linux `7.0.0-43-generic`）上实测。宿主与客体 Node 均为
@@ -192,10 +212,8 @@ Linux `7.0.0-43-generic`）上实测。宿主与客体 Node 均为
 `abe3ef5e86f3a207db4281c1eccdfa834ce73d69343c53f2b3ffeec51bc0e9c3`，
 源码提交为 `4410716f08124d56bd624ad506078c291247504d`。
 
-`testdata/release/perf-node-check.py` 每轮启动全新宿主 Node REPL 和全新
-默认 CLI/客体 Node REPL，按 host/guest、guest/host 交替共五对，逐轮验证
-`666666661666.567` 与 `s` 读回。原始样本、逐对比值、启动时间、硬件、
-内核、版本和 `execArgv` 见
+历史基线逐轮验证 `666666661666.567` 与 `s` 读回。原始样本、逐对比值、
+启动时间、硬件、内核、版本和 `execArgv` 见
 [`native-x12-performance.json`](native-x12-performance.json)。
 
 | 指标 | 宿主中位数 | 客体中位数 | 比值 |
@@ -209,11 +227,8 @@ Linux `7.0.0-43-generic`）上实测。宿主与客体 Node 均为
 | Node 100k 次整数累加 | 27.134 ms | 37.395 ms | 1.378× |
 | Node 1 MiB 文件读写 | 25.173 ms | 37.685 ms | 1.497× |
 
-REPL 启动时间包含 rootfs 解包、VM/namespace 创建和 shell 启动，因此
-只按要求记录，不参与脚本 `bench` 的 3× 门禁。六个语言场景在预先启动的
-默认 CLI 会话内逐次启动全新解释器进程，排除 VM 创建成本；宿主与客体
-文件场景分别使用同一宿主文件系统上的临时目录和 VM 私有 `/work`。
-所有七项计算/脚本门禁均低于 3×。
+该基线的七项计算和脚本测量均低于 3×。完整 REPL 冷启动数据包括
+镜像解包、VM 和 namespace 创建，以及 Bash 和 Node 启动。
 
 复验命令：
 
@@ -228,4 +243,23 @@ python3 -m unittest discover -s testdata/release -p 'test_perf_samples.py' -v
 ```
 
 固定超阈值样本 `perf-over-threshold.json` 的中位数比值为 3.03，
-评估器返回退出码 1，用于 CI 反向验证门禁。
+评估器返回退出码 1。单测还验证计算正常时启动超标会失败，以及单次退出
+卡顿超过上限会失败。
+
+### 受限会话的默认 CLI
+
+2026-12-02，接入用户态 Linux 前，在当前工作区以普通用户启动同一个
+`./assistant-sandbox`。
+该会话禁止 user namespace 的 UID 映射，并将 cgroup v2 挂为只读，
+默认回退到 RISC-V。两次实测从启动到 Bash 提示符为 0.280–0.295 秒，
+从输入 `node` 到 Node 提示符为 2.671–2.736 秒。两次 1 亿次整数
+异或循环均超出 45 秒观测窗口。复测时 Ctrl-C 在 0.202 秒内恢复 Node
+提示符，`.exit` 在 0.192 秒内返回 Bash。同一二进制在可使用原生后端
+的普通用户会话中，五次该循环的中位数为 1.256 秒。
+
+受限会话须在现有宿主权限下运行默认 CLI。启动与计算均按上节同一负载
+和门槛验收。接入前的 Node 就绪时间和整数异或循环均未达到该目标。
+
+接入后，同一受限会话的默认 CLI 真实 PTY 复测从启动到 Bash 为 0.769 秒，
+从输入 `node` 到提示符为 0.283 秒，整数异或循环在 2.004 秒返回。
+计算结果、Ctrl-C 恢复及退出均通过。完整五对性能门禁待复测。

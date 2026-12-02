@@ -27,14 +27,10 @@ make build
 ./assistant-sandbox --version
 ./assistant-sandbox --dir . -c 'printf hello'
 ./assistant-sandbox --dir . --shell sh -c 'printf hello'
-make install
-assistant-sandbox --dir . -c 'printf hello'
 ```
 
-Linux 上 `make build` 默认启用 x86-64 页级 JIT、跨页块链接与 C++
-批量执行核心，并要求宿主提供 C++17 编译器；产物仍为静态链接。
-需要纯 Go 可移植构建时使用
-`CGO_ENABLED=0 make build`，此时功能保持一致，但 Python/Node 启动更慢。
+Linux 上的构建需要 C++17 编译器，生成静态链接的 CLI，并启用 x86-64
+页级 JIT、跨页块链接与 C++ 批量执行核心。
 
 CLI 默认执行客体中的真实 Bash；`--shell sh` 切换到 BusyBox sh。
 `zsh` 暂不提供 riscv64 客体资产，会返回明确错误；`userland/shell` 的
@@ -48,6 +44,36 @@ assistant-sandbox -c 'python --version; node --version; git --version; apk --ver
 ```
 
 只需要 Bash/BusyBox 时使用 `--tools=minimal`。
+该配置自动选择 RISC-V 后端。显式指定 `--backend=linux/amd64` 时需使用
+`--tools=dev`。
+
+### 系统盘、工作区和附加盘
+
+Linux x86-64 默认运行内嵌的 amd64 用户态内核。macOS 和 Windows 使用 RISC-V 兼容后端。
+
+默认会话使用临时系统层和临时工作区，退出即丢弃。`--disk` 通过指定 QCOW2 文件启用对应磁盘的持久化。
+
+```sh
+./assistant-sandbox --disk "$HOME/assistant-system.qcow2" --dir "$PWD"
+./assistant-sandbox --disk "$HOME/assistant-system.qcow2" --disk "/mnt/data=$HOME/assistant-data.qcow2"
+./assistant-sandbox --disk "/work=$HOME/assistant-work.qcow2"
+```
+
+- **系统根目录**由只读内嵌镜像和 OverlayFS 可写层组成。默认核心是 Alpine，可写层使用内存 QCOW2。
+  指定系统盘 `--disk IMAGE` 时，初次使用 Debian 核心和一个空的可写层。APT 使用 Debian 官方仓库。
+  amd64 新建系统盘使用 ext4。指定现有的单设备 Btrfs 镜像时，可写层保存在卷顶层的 `assistant-system/`。
+  客体同步文件系统时写回宿主原文件。
+- **工作区**始终独立挂载到 `/work`，可在客体的 `/proc/self/mountinfo` 中查看。默认使用临时文件系统。
+  `--dir DIR` 实时挂载宿主目录，写入直接保存在该目录，可配合 `--read-only`。也可用
+  `--disk /work=IMAGE` 挂载独立的持久工作盘。
+- **附加盘**使用可重复的 `--disk /客体目录=IMAGE`。amd64 自动识别独立 QCOW2 v3 镜像中覆盖整个虚拟盘的
+  ext4 或单设备 Btrfs，挂载后直接读写原文件。镜像不存在时自动创建 ext4。
+  授权的宿主工作目录应包含项目文件，QCOW2 镜像存放在该目录之外。
+- **运行时临时目录**包括 `/tmp`、`/run` 和 `/dev/shm`。它们使用 `tmpfs`。
+
+早期 amd64 完整根盘可直接打开并就地写入。该盘原来的 `/work` 内容仍在原盘，可将其作为附加盘访问。
+旧 RISC-V 系统盘首次迁移到 amd64 时，原文件保留为 `.riscv64.bak`。`/root` 和 `/home` 导入新的系统层，
+原 `/work` 文件保存在 `/var/lib/assistant/legacy-work`。显式使用 RISC-V 时，可继续打开其原有快照格式。
 
 VM 默认 2 CPU、4 GiB；`--cpus` 取 1–8，`--memory` 取 256 MiB–16 GiB，
 支持任意规范值而不是只支持 2 的幂：
@@ -61,9 +87,14 @@ Go `linux/riscv64` ELF runtime 可直接在客体中运行，测试使用宿主 
 交叉编译 fixture；dev 根当前不内置客体 `go` 编译器。
 
 直接运行 `./assistant-sandbox`，在客体 shell 输入 `node` 即可进入 Node REPL。
+交互启动显示一行版本和实际后端，例如 `assistant-sandbox v0.2.0 (linux/amd64)`。
+默认 Linux x86-64 会话使用内嵌用户态内核。运行环境无法使用 x86-64 时，自动回退到 RISC-V。
+自动回退到 RISC-V 时，CLI 在 stderr 显示性能警告和原因。
+`--backend=riscv64` 可显式选择兼容后端。
 CLI 的开发环境默认允许客体申请同时可写可执行的内存页，供标准 V8 JIT 使用。
 无参数 Node REPL 在前台完成 V8 编译与垃圾回收。需要严格客体 W^X 时，
 使用 `--allow-guest-rwx=false`，此时 Node 包装器使用 jitless。
+严格模式自动选择 RISC-V 后端，显式选择 `linux/amd64` 会返回配置错误。
 宿主翻译缓存继续执行先写后执行的 W^X 策略。
 
 当前解释器吞吐、Python/Node/Go 端到端倍率与多核扩展见

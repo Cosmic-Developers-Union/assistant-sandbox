@@ -8,22 +8,25 @@ import (
 	"github.com/Cosmic-Developers-Union/assistant-sandbox/vm/errno"
 )
 
-// asm-generic/RISC-V 信号帧布局:rt_sigframe = siginfo(128) + ucontext(576)。
+// Linux RV64 UAPI: rt_sigframe contains siginfo followed by ucontext.
 const (
 	rtSigframeUCOff = siginfoSize // 128
 	rtSigframeSize  = siginfoSize + ucontextSize
 
-	ucFlagsOff    = 0
-	ucLinkOff     = 8
-	ucStackOff    = 16 // stack_t: ss_sp(8) + ss_flags(4) + pad(4) + ss_size(8)
-	ucMaskOff     = 40
-	ucMcontextOff = 48
-	ucontextSize  = 576
+	ucFlagsOff = 0
+	ucLinkOff  = 8
+	ucStackOff = 16 // stack_t: ss_sp(8) + ss_flags(4) + pad(4) + ss_size(8)
+	ucMaskOff  = 40
+	// The reserved 128-byte signal mask area starts at byte 40.
+	// mcontext follows at the next 16-byte boundary.
+	ucMcontextOff = 176
+	ucontextSize  = ucMcontextOff + sigcontextSize
 
-	// sigcontext:pc + 31 个通用寄存器(264)+ 32 浮点寄存器与 fcsr(264)。
+	// sigcontext contains pc and x1..x31, followed by a 528-byte FP
+	// union. The RV64GC implementation uses its double-precision view.
 	sigcontextRegsOff = 0
-	sigcontextFPOff   = 264
-	sigcontextSize    = 528
+	sigcontextFPOff   = 32 * 8
+	sigcontextSize    = sigcontextFPOff + 528
 
 	// asm-generic 的 SA_* 标志。
 	saNoCLDStop = 0x00000001

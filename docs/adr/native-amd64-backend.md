@@ -6,14 +6,15 @@
 
 ## 默认 CLI 选择（X11）
 
-CLI 新增 `--backend=auto|riscv64|linux/amd64`，默认 `auto`。`instance.Open`
-在 linux/amd64 上探测 namespace、seccomp 与 cgroup v2 委派；全部可用时选择
-原生后端，否则回退 RISC-V。显式 `riscv64` 跳过原生探测，显式
-`linux/amd64` 在架构或能力缺失时返回具名错误。CLI 把开发模式的 RISC-V
-`Work` 预算在原生后端转换为 cgroup CPU 配额；若自动选择实际回退 RISC-V，
-则保留原指令预算。
+在 Linux x86-64 上，默认开发配置优先使用 `linux/amd64` 后端。
+隔离能力探测失败时，`instance.Open` 自动回退到 RISC-V，
+CLI 在 stderr 显示性能警告和探测失败原因。显式选择 `--backend=linux/amd64` 时返回
+原生能力错误。
+显式 `--backend=riscv64` 跳过原生探测。默认 `dev` 工具集包含 Python、
+Node、npm、Git、apk-tools 和 TinyCC。严格 W^X 或 `minimal` 配置使用 RISC-V。
 
-客体环境变量 `ASSISTANT_SANDBOX_BACKEND` 与 `--debug` 输出报告实际后端。
+交互启动行、客体环境变量 `ASSISTANT_SANDBOX_BACKEND`、`--verbose` 和 `--debug`
+均显示实际后端。
 原生路径跳过 RISC-V 资产安装，直接使用镜像内 Bash/Node/Python；`--dir`
 只注册一个授权 bind mount。交互终端使用真实宿主 PTY 桥接，`--no-pty`
 和内存流路径使用显式文件适配器。
@@ -22,8 +23,8 @@ CLI 新增 `--backend=auto|riscv64|linux/amd64`，默认 `auto`。`instance.Open
 
 在现有 RV64GC Linux ABI VM 旁增加一个**显式 linux/amd64 原生后端**：
 
-1. **宿主**：Linux x86-64。宿主 ARM64、非 Linux 或缺少必需内核能力时，
-   自动选择回退到现有 RISC-V 后端；显式选择 `riscv64` 始终可用。
+1. **宿主**：原生后端适用于 Linux x86-64。其他平台使用现有 RISC-V 后端。
+   在 Linux x86-64 上，默认自动选择在原生能力缺失时回退 RISC-V。
 2. **客体**：固定构建的 ELF64/x86-64 Linux 根文件系统，包含 shell、动态
    加载器、Python、Node 和共享库。客体程序由宿主内核直接执行，不经
    RISC-V 解释器，也不调用宿主 PATH 中的解释器替代客体资产。
@@ -73,9 +74,10 @@ RISC-V 的 `resources.Limits.Work` 是解释器退休指令数，原生 x86-64 �
 - `ProcessTimeout` → 父进程墙钟监控与强制终止。
 
 SDK 调用方若显式传入非零 `Work`，原生创建返回
-`ErrNativeWorkBudgetUnsupported`，而不是静默忽略。CLI 的自动选择层把
-现有 RISC-V 默认 `Work` 转换为原生 CPU/墙钟预算后再构造后端，因此默认
-CLI 不需要用户理解该差异。
+`ErrNativeWorkBudgetUnsupported`。原生后端以 `memory.max` 执行
+`Session.Memory`，并以 `ErrNativeResourceBudgetUnsupported` 拒绝其他显式
+会话预算、每进程预算与 `ShmBytes`。CLI 只在原生开发配置使用 cgroup 默认预算，并在
+RISC-V 路径保留原有的会话和进程预算。
 
 ## SDK 可见差异
 
@@ -173,6 +175,8 @@ cat "$probe/cgroup.procs"
 本机输出为 `cpu memory pids`，并能把当前进程写入新 cgroup。X02 的能力
 探测会用临时子进程完成同样的创建/移动/删除检查，避免把控制进程留在
 测试 cgroup 中。
+探测从 `/proc/self/mountinfo` 定位覆盖当前 cgroup 的可写挂载，并将搜索限制在
+对应挂载内。
 
 ## 网络策略（X08）
 
@@ -180,23 +184,28 @@ cat "$probe/cgroup.procs"
 启用回环接口；同一 Exec 内的服务端/客户端可交换数据，另一 VM 无法访问
 该回环端口。默认没有宿主路由，非回环目标直接失败。
 
-配置 `HostNetwork` 与 `EgressPolicy` 时，父进程在私有根目录创建 Unix
-socket，客体 init 启动仅监听 `127.0.0.1:18080` 的 HTTP 代理并注入
+配置 `HostNetwork` 与 `EgressPolicy` 时，父进程在独立的私有 tmpfs 创建
+Unix socket，只有可信代理持有该目录的描述符。客体 init 在确认
+`127.0.0.1:18080` 上的 HTTP 代理已经监听后才放行客体程序，并注入
 `HTTP_PROXY`/`HTTPS_PROXY`。代理把目标交给父进程，父进程按现有
 `EgressPolicy.Target` 逐地址/端口裁决后才调用 `HostNetwork.Dial`；拒绝
 目标返回 502，不触发宿主连接。该代理是显式 SDK 可见边界，不声称提供
-透明 TCP NAT。
+透明 TCP NAT。普通 HTTP URL 默认用端口 80，代理对分块请求体返回 501。
+授权目录中的路径型 Unix socket 不属于文件授权。支持 Landlock ABI 9
+的宿主使用路径型 Unix socket 作用域约束。其他宿主在有授权挂载的会话里
+通过 seccomp 禁止新建可连接的 Unix socket。
 
 ## 终端与会话（X09）
 
 `NativeVM.StartSession` 在父进程创建真实 PTY，并把 slave 作为客体
 Bash 的标准输入/输出/错误。init 在 `setsid` 后通过 `TIOCSCTTY` 获取
 控制终端，因此 Ctrl-C 经终端行规程投递到前台进程组，Ctrl-D 产生 EOF。
-`/dev/tty` 指向 `/proc/self/fd/0`，不再 bind 宿主 `/dev/tty`。
+`/dev/tty` 指向 `/proc/self/fd/0`。只有沙箱创建 PTY 时才请求获取
+控制终端。
 
 `NativeModelVM` 用持久 Console 会话与独立 Connect 会话实现现有
-`model.VM`/Console/Terminal/Bash/Filesystem` 契约。Bash 脚本在私有
-`/work` 临时文件中 source，目录、变量与函数保留；不可见 OSC marker
+`model.VM`、Console、Terminal、Bash 和 Filesystem 契约。宿主通过固定根句柄
+在私有 `/work` 创建脚本，Bash 以 source 保留目录、变量与函数。不可见 OSC marker
 隔离前台输出和退出码，后台输出仍进入屏幕。窗口 resize 同时更新
 内核 PTY 与屏幕模型。
 
@@ -240,13 +249,15 @@ mount 只存在于子进程 mount namespace，随进程树退出释放。回归�
 
 ## 文件系统与授权挂载（X05）
 
-每台 `NativeVM` 在创建时解包独立根目录，默认 `/work` 与 `/tmp` 都是
-该 VM 私有状态；同一 VM 的多次 Exec 共享它，不同 VM 互不可见。
-`NativeVM.Mount(host, guest)` 在父进程解析宿主符号链接、验证目录并
-登记授权关系；init 在 pivot_root 前按客体路径顺序 bind mount。客体
+每台 `NativeVM` 在创建时解包到独立 tmpfs，整个私有根目录受 512 MiB 和
+65,536 inode 限制。默认 `/work` 与 `/tmp` 共享该配额。同一 VM 的多次
+Exec 共享根文件系统，每次以独立挂载树切换根目录并挂载私有 `/dev` 与
+`/proc`。`NativeVM.Mount(host, guest)` 在父进程解析宿主符号链接并固定
+授权目录的身份，init 验证身份后执行非递归 bind mount。客体
 进程退出后 mount namespace 销毁，宿主授权目录改动保持可见。
 
-挂载目标经清理并限制在客体根内；客体侧绝对符号链接仍解析到客体根，
+挂载目标通过固定目录句柄解析，拒绝符号链接、交叠路径和保留的
+`/dev`、`/proc` 目标。客体侧绝对符号链接仍解析到客体根，
 相对符号链接的 `..` 在 bind mount 根被截断，不能访问宿主授权目录的
 父目录。未登记目录、宿主环境和其他 fd 都不会进入客体。
 
@@ -257,22 +268,25 @@ mount 只存在于子进程 mount namespace，随进程树退出释放。回归�
 子进程只获得显式 stdin/stdout/stderr 与 fd 3 控制管道，环境由固定最小
 集合加调用方显式 `Env` 组成，不继承宿主环境或其他打开描述符。
 
-镜像内静态 `assistant-init` 接收私有根目录路径，先设置 mount 传播、
-bind/pivot_root、脱离旧根、挂载新 PID namespace 的 `/proc`，再设置
+父进程从校验后的镜像复制 `assistant-init` 到密封的 memfd 并从该描述符
+启动它。init 用传入的根挂载描述符组装挂载树，切换根目录并脱离旧根，再设置
 hostname、`no_new_privs`、清空 bounding/effective capabilities 并安装
-seccomp denylist。只有控制管道返回 `READY` 后父进程才登记进程；任何
+seccomp 过滤器。过滤器验证 Linux amd64 ABI，拒绝其他调用约定，允许普通
+线程和进程创建并禁止创建新 namespace。父进程在放行启动 gate 前登记进程，
+收到 `READY` 并确认 exec 成功后才返回句柄。任何
 pivot、挂载、权限或 seccomp 失败都返回具名初始化错误并杀死子进程，
 没有宿主解释器回退路径。
 
 ## 后端选择入口（X02）
 
 `instance.Open(ctx, Options)` 是后端选择与生命周期入口，返回
-`Selection{Backend, Instance}`。`Options.Backend` 支持：
+`Selection{Backend, Instance}`。原生能力探测触发自动回退时，
+`Selection.NativeUnavailable` 保留具体原因。`Options.Backend` 支持：
 
-- 零值：在 linux/amd64 且原生工厂已注册、全部能力探测通过时自动选择原生；
-  否则回退 RISC-V。
+- 零值：允许客体 RWX 且 linux/amd64 的原生工厂与能力探测均通过时自动选择
+  原生。其他配置使用 RISC-V。
 - `riscv64`：跳过原生探测，直接创建现有 RV64 VM。
-- `linux/amd64`：要求原生工厂已注册且宿主能力齐全，否则返回
+- `linux/amd64`：要求原生工厂已注册、允许客体 RWX 且宿主能力齐全，否则返回
   `ErrNativeArchitecture`、`ErrNativeCapability` 或 `ErrBackendUnavailable`。
 
 能力探测在临时子进程中实际创建 user/mount/PID/net/IPC/UTS/cgroup

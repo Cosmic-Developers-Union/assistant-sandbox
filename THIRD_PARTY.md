@@ -9,11 +9,22 @@
 - golang.org/x/crypto v0.56.0，BSD-3-Clause(Go 许可)。来源：https://cs.opensource.google/go/x/crypto/+/v0.56.0 ，完整许可见 [x-crypto-LICENSE](licenses/x-crypto-LICENSE)。
 - github.com/klauspost/compress v1.20.5，BSD-3-Clause（`zstd` 等包；`gzhttp` 子包为 Apache-2.0）。来源：https://github.com/klauspost/compress/tree/v1.20.5 ，完整许可见 [klauspost-compress-LICENSE](licenses/klauspost-compress-LICENSE)。
 - github.com/clipperhouse/uax29/v2 v2.7.0(间接)，MIT。来源：https://github.com/clipperhouse/uax29/tree/v2.7.0 ，完整许可见 [uax29-LICENSE](licenses/uax29-LICENSE)。
-- golang.org/x/sys v0.48.0(间接)，BSD-3-Clause(Go 许可)。完整许可见 [x-sys-LICENSE](licenses/x-sys-LICENSE)。
+- golang.org/x/sys v0.49.0，BSD-3-Clause(Go 许可)。完整许可见 [x-sys-LICENSE](licenses/x-sys-LICENSE)。
+- github.com/hugelgupf/p9 v0.5.1，Apache-2.0。完整许可见 [hugelgupf-p9-LICENSE](licenses/hugelgupf-p9-LICENSE)。
+- github.com/u-root/uio，BSD-3-Clause。完整许可见 [u-root-uio-LICENSE](licenses/u-root-uio-LICENSE)。
+- github.com/gofrs/flock v0.13.0，BSD-3-Clause。完整许可见 [gofrs-flock-LICENSE](licenses/gofrs-flock-LICENSE)。
 - golang.org/x/term v0.46.0，BSD-3-Clause(Go 许可)。完整许可见 [x-term-LICENSE](licenses/x-term-LICENSE)。
 - github.com/klauspost/compress v1.20.5，BSD-3-Clause。来源：https://github.com/klauspost/compress/tree/v1.20.5 ，完整许可见 [klauspost-compress-LICENSE](licenses/klauspost-compress-LICENSE)。
 
 内嵌与适配代码:
+
+- 内嵌 UML 的加载器与 libc 来自 Debian trixie amd64 的 glibc 2.41-12+deb13u5。
+  来源为 [Debian glibc 源码包](https://sources.debian.org/src/glibc/2.41-12%2Bdeb13u5/)。
+  许可见 [Debian 版权清单](licenses/debian-glibc-COPYRIGHT) 和 [LGPL-2.1](licenses/LGPL-2.1.txt)。
+
+- github.com/dypflying/go-qcow2lib v1.0.0，MIT。来源提交为
+  `388d1f6ce009bd05dd3fe0893502a5416c5b3a50`，适配后由调用方提供内存或文件 I/O。
+  完整许可见 [go-qcow2lib LICENSE](internal/third_party/qcow2lib/LICENSE)。
 
 - qiangli/coreutils 命令适配来源，MIT。来源：https://github.com/qiangli/coreutils ，保留许可见 [qiangli-coreutils-LICENSE](licenses/qiangli-coreutils-LICENSE)。
 - GoAWK 客体适配代码，MIT；保留的版权与许可见 [LICENSE.txt](userland/toolcompat/goawk/LICENSE.txt)。
@@ -89,10 +100,21 @@ Zstandard 1.5.7-r0(BSD-3-Clause OR GPL-2.0-or-later)。许可
 sha256=a9a452dc…199d5。
 
 X03 linux/amd64 原生客体根文件系统（固定归档
-`guest/hostroot/rootfs-amd64.tar.gz`，sha256=`47ee80d8…ab2a`）：
+`guest/hostroot/rootfs-amd64.tar.zst`，sha256=`7a6a5ea5…1ec0`）：
 
 - Alpine 3.22.8 linux/amd64 基线，manifest
   `sha256:9db2934886712d877c932e07249c75a59e6ca27adfbccc05261987a17bef2d63`。
+- x86-64 User-Mode Linux 6.12.117，GPL-2.0-only，见 [GPL-2.0.txt](licenses/GPL-2.0.txt)。
+  [对应 Debian 源码](https://snapshot.debian.org/package/linux/6.12.117-1/)
+  与 [构建配置和校验](guest/hostroot/build-uml.sh) 可重建内嵌内核
+  `uml-kernel-amd64.zst`，SHA-256 为
+  `341c754c758db7e9add43f0dca525e8e3386a0630e1a34d91b0584a7f462dcf7`。
+- Debian 13 trixie-slim riscv64 根文件系统，OCI manifest
+  `sha256:e296be1b9cc1fa073ec094134428168015eff4322980fe21c1f9b5577da06a7b`。
+  内嵌 zstd 归档为 `guest/devroot/assets/debian-trixie-riscv64.tar.zst`，
+  SHA-256 为 `de7c563637161154d713135057b4b70e98d558b59e86b1d0673a14df045d4959`。
+  各包的许可证随客体 `/usr/share/doc` 提供。来源为
+  [官方 Debian 根镜像](https://hub.docker.com/_/debian)。
 - Node.js 22.23.5-r0，MIT；CPython/pyc 3.12.16-r0，PSF-2.0；
   Bash 5.2.37-r0 与 Readline 8.2.13-r1，GPL-3.0-or-later；
   BusyBox 1.37.0-r20，GPL-2.0-only；musl 1.2.5-r13，MIT。
@@ -100,6 +122,8 @@ X03 linux/amd64 原生客体根文件系统（固定归档
   Expat/c-ares/nghttp2/libffi/simdutf（MIT）、SQLite（public domain）、
   simdjson（Apache-2.0）、Zstandard（BSD-3-Clause OR GPL-2.0-or-later）、
   NCurses（X11）及 GCC Runtime Library Exception 覆盖的运行库。
-- 全部 38 个 APK 的来源 URL 与逐包 sha256 锁定于
+- Git 2.49.1 与 apk-tools 2.14.13（GPL-2.0-only）、npm 11.6.4
+  （Artistic-2.0）、TinyCC 0.9.27_git20250106（LGPL-2.1-or-later）。
+- 全部 53 个 APK 的来源与逐包 sha256 锁定于
   `guest/hostroot/APKS.sha256`；版本、构建、ELF/加载器核对和完整许可
   说明见 [amd64 根文件系统文档](docs/runtime/amd64-rootfs.md)。

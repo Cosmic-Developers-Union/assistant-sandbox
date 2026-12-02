@@ -22,8 +22,42 @@ func TestNativeModelSuite(t *testing.T) {
 		t.Skipf("linux/amd64 native isolation unavailable on this host: %v", err)
 	}
 	model.Suite(t, func() (model.VM, error) {
-		return newNativeModelVM(t.Context(), Options{})
+		return newNativeModelVM(t.Context(), Options{AllowGuestRWX: true})
 	})
+}
+
+func TestNativeBashQueuedRunAndFinalOutput(t *testing.T) {
+	machine, _ := newNativeVMForTest(t, Options{})
+	t.Cleanup(func() { _ = machine.Close(context.Background()) })
+	session, err := machine.StartSession(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Hold the execution slot while the queued caller's deadline expires.
+	session.runSlot <- struct{}{}
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	unblocked := make(chan error, 1)
+	go func() {
+		_, _, err := session.runScript(ctx, "touch queued-script-ran")
+		unblocked <- err
+	}()
+	select {
+	case err := <-unblocked:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("queued Run returned %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("queued Run did not observe its deadline")
+	}
+	<-session.runSlot
+	output, code, err := session.runScript(t.Context(), "test ! -e queued-script-ran || exit 19; printf final-output; exit 7")
+	if err != nil || code != 7 || !strings.Contains(output, "final-output") {
+		t.Fatalf("final Run output=%q exit=%d error=%v", output, code, err)
+	}
+	if _, _, err := session.runScript(t.Context(), "true"); !errors.Is(err, errNativeBashExited) {
+		t.Fatalf("Run after exit returned %v", err)
+	}
 }
 
 func TestNativePTYResizeInterruptAndEOF(t *testing.T) {

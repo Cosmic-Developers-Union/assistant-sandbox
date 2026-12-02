@@ -1292,7 +1292,8 @@ func (s Syscalls) close(ctx context.Context, call Call) Reply {
 	// I20:关闭前取路径与访问模式,按可写性发 IN_CLOSE_WRITE/NOWRITE。
 	path := s.descriptorPath(ctx, call.Args[0])
 	writable := false
-	if handle, err := s.Descriptors.Get(ctx, call.Args[0]); err == nil {
+	handle, handleErr := s.Descriptors.Get(ctx, call.Args[0])
+	if handleErr == nil {
 		if flags, ok := handle.(interface{ StatusFlags() (uint32, error) }); ok {
 			if raw, flagErr := flags.StatusFlags(); flagErr == nil {
 				writable = raw&accmode != 0
@@ -1301,6 +1302,9 @@ func (s Syscalls) close(ctx context.Context, call Call) Reply {
 	}
 	if err := s.Descriptors.Close(ctx, call.Args[0]); err != nil {
 		return Reply{Errno: errnoOf(err)}
+	}
+	if lockable, ok := handle.(vmfs.Lockable); ok && s.Locks != nil {
+		_ = s.Locks.Set(locks.Key(lockable.LockIdentity()), s.identityPID(), locks.Range{}, locks.UnLock)
 	}
 	if writable {
 		s.observe(path, inotify.InCloseWrite, 0, false)
@@ -1907,12 +1911,15 @@ const (
 	mapPrivate        = 0x02
 	mapFixed          = 0x10
 	mapAnonymous      = 0x20
+	mapDenyWrite      = 0x800
+	mapExecutable     = 0x1000
 	mapNoReserve      = 0x4000
+	mapStack          = 0x20000
 	mapFixedNoReplace = 0x100000
-	// MAP_NORESERVE 仅影响交换预留;本 VM 不提供交换,按 Linux
-	// 语义接受且不改变映射结果。
+	// MAP_DENYWRITE, MAP_EXECUTABLE and MAP_STACK are Linux ABI hints.
+	// MAP_NORESERVE does not change accounting in a VM without swap.
 	mapSupportedMask = mapShared | mapPrivate | mapFixed | mapAnonymous |
-		mapNoReserve | mapFixedNoReplace
+		mapDenyWrite | mapExecutable | mapNoReserve | mapStack | mapFixedNoReplace
 
 	// asm-generic 的 msync 标志:SYNC/ASYNC 必须恰有其一并仅可
 	// 与 INVALIDATE 组合。
@@ -2480,7 +2487,7 @@ func (s Syscalls) sysinfo(ctx context.Context, call Call) Reply {
 	if s.Memory == nil {
 		return Reply{Errno: errno.NotImplemented}
 	}
-	var encoded [128]byte
+	var encoded [112]byte
 	if s.Clock != nil {
 		if uptime, err := s.Clock.Monotonic(ctx); err == nil {
 			binary.LittleEndian.PutUint64(encoded[0:], uptime/1_000_000_000)
@@ -3760,15 +3767,12 @@ func (s Syscalls) writeSigchld(ctx context.Context, address uint64, state ChildS
 	return Reply{}
 }
 
-// asm-generic 的 struct sigaction(32 字节)与 rt_sigprocmask 的 how。
-// 布局:handler(0)、flags(8)、mask(16,8 字节)、unused(24)。
-// riscv64 没有 SA_RESTORER,restorer 槽位由内核忽略。
+// RV64 的 struct sigaction 由三个 8 字节字段组成。
 const (
-	sigactionHandler  = 0
-	sigactionFlags    = 8
-	sigactionMask     = 16
-	sigactionRestorer = 24
-	sigactionSize     = 32
+	sigactionHandler = 0
+	sigactionFlags   = 8
+	sigactionMask    = 16
+	sigactionSize    = 24
 
 	// asm-generic 的 SIG_BLOCK=0、SIG_UNBLOCK=1、SIG_SETMASK=2。
 	sigBlock   = 0
@@ -3806,10 +3810,9 @@ func (s Syscalls) rtSigaction(ctx context.Context, call Call) Reply {
 			return Reply{Errno: errno.Fault}
 		}
 		replacement = SignalAction{
-			Handler:  binary.LittleEndian.Uint64(raw[sigactionHandler:]),
-			Mask:     binary.LittleEndian.Uint64(raw[sigactionMask:]),
-			Flags:    binary.LittleEndian.Uint32(raw[sigactionFlags:]),
-			Restorer: binary.LittleEndian.Uint64(raw[sigactionRestorer:]),
+			Handler: binary.LittleEndian.Uint64(raw[sigactionHandler:]),
+			Mask:    binary.LittleEndian.Uint64(raw[sigactionMask:]),
+			Flags:   binary.LittleEndian.Uint32(raw[sigactionFlags:]),
 		}
 	}
 
@@ -3848,7 +3851,6 @@ func (s Syscalls) rtSigaction(ctx context.Context, call Call) Reply {
 		binary.LittleEndian.PutUint64(encoded[sigactionHandler:], previous.Handler)
 		binary.LittleEndian.PutUint64(encoded[sigactionFlags:], uint64(previous.Flags))
 		binary.LittleEndian.PutUint64(encoded[sigactionMask:], previous.Mask)
-		binary.LittleEndian.PutUint64(encoded[sigactionRestorer:], previous.Restorer)
 		if err := s.Memory.Write(ctx, call.Args[2], encoded[:]); err != nil {
 			return Reply{Errno: errno.Fault}
 		}
@@ -4179,11 +4181,31 @@ func validateCloneFlags(flags uint64) errno.Code {
 // 共享地址空间续接执行;其余形态按 H05 校验后明确拒绝。
 func (s Syscalls) cloneProcess(ctx context.Context, call Call) Reply {
 	flags, sp := call.Args[0], call.Args[1]
-	if flags == cloneSigchld && sp == 0 {
+	const pidFlags = cloneChildSetTID | cloneChildClearTID
+	if flags&^uint64(pidFlags) == cloneSigchld && sp == 0 {
 		if s.Spawner == nil {
 			return Reply{Errno: errno.NotImplemented}
 		}
-		pid, err := s.Spawner.Fork(ctx)
+		var pid uint64
+		var err error
+		if flags&pidFlags == 0 {
+			pid, err = s.Spawner.Fork(ctx)
+		} else {
+			forker, ok := s.Spawner.(interface {
+				ForkWithTID(context.Context, CloneRequest) (uint64, error)
+			})
+			if !ok {
+				return Reply{Errno: errno.NotSupported}
+			}
+			var request CloneRequest
+			if flags&cloneChildSetTID != 0 {
+				request.ChildTIDPtr = call.Args[4]
+			}
+			if flags&cloneChildClearTID != 0 {
+				request.ClearTID = call.Args[4]
+			}
+			pid, err = forker.ForkWithTID(ctx, request)
+		}
 		if err != nil {
 			return Reply{Errno: errnoOf(err)}
 		}

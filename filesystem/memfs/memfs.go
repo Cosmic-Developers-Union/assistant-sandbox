@@ -33,20 +33,21 @@ type Options struct {
 
 // fsState 是 memfs 的可变核心:视图(FS 副本)共享同一指针。
 type fsState struct {
-	mu     sync.RWMutex
-	root   *inode
-	nodes  uint64
-	nextID uint64
-	live   map[*inode]struct{}
+	mu            sync.RWMutex
+	root          *inode
+	nodes         uint64
+	nextID        uint64
+	live          map[*inode]struct{}
+	newStorage    func() FileStorage
+	maxTotalBytes int64
 }
 
 type FS struct {
 	st    *fsState
 	clock clock.Source
 
-	maxNodes      int
-	maxBytes      int
-	maxTotalBytes int64
+	maxNodes int
+	maxBytes int
 
 	// accessor 是多身份检查的调用方身份(I13):nil 表示单用户语义
 	// (调用方视为文件所有者,沿用属主位判定)。
@@ -171,17 +172,19 @@ type inode struct {
 	kind inodeKind
 	mode stdfs.FileMode
 
-	uid      uint32
-	gid      uint32
-	atime    int64
-	mtime    int64
-	nlink    uint64
-	opened   int
-	data     []byte
-	children map[string]*inode
-	target   string
-	parent   *inode
-	name     string
+	uid         uint32
+	gid         uint32
+	atime       int64
+	mtime       int64
+	nlink       uint64
+	opened      int
+	data        []byte
+	storage     FileStorage
+	storageSize int64
+	children    map[string]*inode
+	target      string
+	parent      *inode
+	name        string
 }
 
 // pathOf 返回节点当前所在的客体绝对路径:沿父指针回溯,目录被
@@ -210,7 +213,7 @@ func New(clk clock.Source, opts Options) (*FS, error) {
 		opts.MaxFileBytes = defaultMaxBytes
 	}
 	f := &FS{clock: clk, maxNodes: opts.MaxNodes, maxBytes: opts.MaxFileBytes,
-		maxTotalBytes: opts.TotalBytes, st: &fsState{nextID: 1, live: map[*inode]struct{}{}}}
+		st: &fsState{nextID: 1, live: map[*inode]struct{}{}, maxTotalBytes: opts.TotalBytes}}
 	now, err := clk.Wall(context.Background())
 	if err != nil {
 		return nil, err
@@ -422,7 +425,7 @@ func (f *FS) newNode(kind inodeKind, mode stdfs.FileMode, now int64) (*inode, er
 func (f *FS) release(node *inode) {
 	f.st.nodes--
 	delete(f.st.live, node)
-	node.data = nil
+	node.releaseContent()
 }
 
 func (f *FS) Open(ctx context.Context, p string, flags uint32, mode stdfs.FileMode) (vmfs.File, error) {
@@ -494,10 +497,12 @@ func (f *FS) Open(ctx context.Context, p string, flags uint32, mode stdfs.FileMo
 		}
 	}
 	if truncate {
-		if len(node.data) > f.maxBytes {
+		if node.size() > int64(f.maxBytes) {
 			return nil, errno.NoSpace
 		}
-		node.data = node.data[:0]
+		if err := f.resizeContent(node, 0); err != nil {
+			return nil, err
+		}
 		node.mtime = f.now()
 	}
 	node.opened++

@@ -155,7 +155,7 @@ func runNativePTY(ctx context.Context, machine *instance.NativeVM, config native
 	}
 	args := []string{"-i"}
 	if config.shell == nativeshell.Bash {
-		args = []string{"--noprofile", "--norc", "--noediting", "-i"}
+		args = []string{"--noprofile", "--norc", "-i"}
 	}
 	session, err := machine.StartSessionSpec(ctx, instance.NativeSessionSpec{
 		Program: config.shell.Program(), Args: args, Env: config.environment,

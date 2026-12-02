@@ -48,9 +48,11 @@ func TestBackendSelectionTable(t *testing.T) {
 		environment   backendEnvironment
 		capabilities  BackendCapabilities
 		probeErr      error
+		strictWX      bool
 		nativeFactory bool
 		want          Backend
 		wantErr       error
+		wantFallback  error
 		wantProbe     bool
 	}{
 		{
@@ -61,18 +63,18 @@ func TestBackendSelectionTable(t *testing.T) {
 		{
 			name: "amd64 auto without cgroup delegation", requested: BackendAuto,
 			environment: backendEnvironment{"linux", "amd64"}, capabilities: missingCgroup,
-			nativeFactory: true, want: BackendRISC64, wantProbe: true,
+			nativeFactory: true, want: BackendRISC64, wantProbe: true, wantFallback: ErrNativeCapability,
 		},
 		{
 			name: "amd64 auto probe error", requested: BackendAuto,
 			environment: backendEnvironment{"linux", "amd64"}, capabilities: full,
 			probeErr: errors.New("probe failed"), nativeFactory: true,
-			want: BackendRISC64, wantProbe: true,
+			want: BackendRISC64, wantProbe: true, wantFallback: ErrNativeCapability,
 		},
 		{
 			name: "other architecture auto", requested: BackendAuto,
 			environment:   backendEnvironment{"linux", "arm64"},
-			nativeFactory: true, want: BackendRISC64,
+			nativeFactory: true, want: BackendRISC64, wantFallback: ErrNativeArchitecture,
 		},
 		{
 			name: "explicit riscv", requested: BackendRISC64,
@@ -94,6 +96,21 @@ func TestBackendSelectionTable(t *testing.T) {
 			environment: backendEnvironment{"linux", "amd64"}, capabilities: full,
 			wantErr: ErrBackendUnavailable,
 		},
+		{
+			name: "amd64 auto unregistered", requested: BackendAuto,
+			environment: backendEnvironment{"linux", "amd64"},
+			want:        BackendRISC64, wantFallback: ErrBackendUnavailable,
+		},
+		{
+			name: "strict W^X auto", requested: BackendAuto, strictWX: true,
+			environment: backendEnvironment{"linux", "amd64"}, capabilities: full,
+			nativeFactory: true, want: BackendRISC64, wantFallback: ErrNativeStrictWXUnsupported,
+		},
+		{
+			name: "strict W^X explicit native", requested: BackendNativeAMD64, strictWX: true,
+			environment: backendEnvironment{"linux", "amd64"}, capabilities: full,
+			nativeFactory: true, wantErr: ErrNativeStrictWXUnsupported,
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -108,7 +125,9 @@ func TestBackendSelectionTable(t *testing.T) {
 				probeCalls++
 				return test.capabilities, test.probeErr
 			}
-			selection, err := selectBackend(t.Context(), Options{Backend: test.requested}, probe, test.environment, factories)
+			selection, err := selectBackend(t.Context(), Options{
+				Backend: test.requested, AllowGuestRWX: !test.strictWX,
+			}, probe, test.environment, factories)
 			if test.wantErr != nil {
 				if !errors.Is(err, test.wantErr) {
 					t.Fatalf("error=%v want %v", err, test.wantErr)
@@ -117,6 +136,9 @@ func TestBackendSelectionTable(t *testing.T) {
 				t.Fatal(err)
 			} else if selection.Backend != test.want {
 				t.Fatalf("backend=%s want %s", selection.Backend, test.want)
+			} else if !errors.Is(selection.NativeUnavailable, test.wantFallback) ||
+				(test.probeErr != nil && !errors.Is(selection.NativeUnavailable, test.probeErr)) {
+				t.Fatalf("fallback reason=%v want %v", selection.NativeUnavailable, test.wantFallback)
 			}
 			if (probeCalls > 0) != test.wantProbe {
 				t.Fatalf("probe calls=%d want=%t", probeCalls, test.wantProbe)

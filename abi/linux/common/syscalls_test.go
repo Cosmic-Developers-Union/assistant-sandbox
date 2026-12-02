@@ -1663,6 +1663,9 @@ func TestUnameAndSysinfoUseConfiguredIdentity(t *testing.T) {
 
 func TestSysinfoReportsMeterMemory(t *testing.T) {
 	memory := newFakeMemory()
+	if err := memory.Write(t.Context(), 0x3000+112, []byte{0xa5}); err != nil {
+		t.Fatal(err)
+	}
 	handler := Syscalls{
 		Memory:   memory,
 		Identity: &Identity{PID: 7},
@@ -1683,6 +1686,9 @@ func TestSysinfoReportsMeterMemory(t *testing.T) {
 	}
 	if got := binary.LittleEndian.Uint32(info[104:]); got != 1 {
 		t.Fatalf("mem_unit=%d", got)
+	}
+	if info[112] != 0xa5 {
+		t.Fatal("sysinfo write crossed the RV64 structure boundary")
 	}
 }
 
@@ -2711,22 +2717,15 @@ func decodeStatfs(memory *fakeMemory, address uint64) map[string]uint64 {
 		}
 		return binary.LittleEndian.Uint64(raw[:])
 	}
-	half := func(offset uint64) uint64 {
-		var raw [4]byte
-		for index := range raw {
-			raw[index] = memory.data[address+offset+uint64(index)]
-		}
-		return uint64(binary.LittleEndian.Uint32(raw[:]))
-	}
 	return map[string]uint64{
-		"type":    half(0x00),
-		"bsize":   half(0x04),
-		"blocks":  word(0x08),
-		"bfree":   word(0x10),
-		"bavail":  word(0x18),
-		"files":   word(0x20),
-		"ffree":   word(0x28),
-		"namelen": half(0x38),
+		"type":    word(0x00),
+		"bsize":   word(0x08),
+		"blocks":  word(0x10),
+		"bfree":   word(0x18),
+		"bavail":  word(0x20),
+		"files":   word(0x28),
+		"ffree":   word(0x30),
+		"namelen": word(0x40),
 	}
 }
 
@@ -3142,12 +3141,10 @@ func TestRtSigactionRegistersAndWritesBackOld(t *testing.T) {
 	signals := &fakeSignals{actions: map[uint64]SignalAction{}}
 	syscalls := Syscalls{Memory: space, Signals: signals}
 
-	// 登记:32 字节 struct sigaction 逐字段读取。
-	var action [32]byte
+	var action [24]byte
 	binary.LittleEndian.PutUint64(action[0:], 0x4040)
 	binary.LittleEndian.PutUint64(action[8:], 0x14000000)
 	binary.LittleEndian.PutUint64(action[16:], 1<<10)
-	binary.LittleEndian.PutUint64(action[24:], 0x9000)
 	if err := space.Write(ctx, 0x1000, action[:]); err != nil {
 		t.Fatal(err)
 	}
@@ -3155,12 +3152,15 @@ func TestRtSigactionRegistersAndWritesBackOld(t *testing.T) {
 		t.Fatalf("登记: %+v", reply)
 	}
 	registered := signals.actions[10]
-	if registered.Handler != 0x4040 || registered.Mask != 1<<10 || registered.Flags != 0x14000000 || registered.Restorer != 0x9000 {
+	if registered.Handler != 0x4040 || registered.Mask != 1<<10 || registered.Flags != 0x14000000 || registered.Restorer != 0 {
 		t.Fatalf("登记项=%+v", registered)
 	}
 
 	// 回写旧值(此前已登记 0x4040)。
 	var oldact [32]byte
+	if err := space.Write(ctx, 0x2018, []byte{0xa5}); err != nil {
+		t.Fatal(err)
+	}
 	if reply := syscalls.Handle(ctx, Call{Syscall: SysRtSigaction, Args: [6]uint64{10, 0, 0x2000, sigsetSize}}); reply.Errno != "" {
 		t.Fatalf("查询回写: %+v", reply)
 	}
@@ -3173,8 +3173,11 @@ func TestRtSigactionRegistersAndWritesBackOld(t *testing.T) {
 	if flags := uint32(binary.LittleEndian.Uint64(oldact[8:])); flags != 0x14000000 {
 		t.Fatalf("回写标志=%#x", flags)
 	}
+	if oldact[24] != 0xa5 {
+		t.Fatal("sigaction write crossed the RV64 structure boundary")
+	}
 	// 同时登记新处置并查询旧处置:oldact 必须是替换前的值。
-	var replacement [32]byte
+	var replacement [24]byte
 	binary.LittleEndian.PutUint64(replacement[0:], 0x5050)
 	if err := space.Write(ctx, 0x3000, replacement[:]); err != nil {
 		t.Fatal(err)
@@ -3215,6 +3218,47 @@ func TestRtSigactionRegistersAndWritesBackOld(t *testing.T) {
 	failing := &fakeSignals{err: errno.Permission, actions: map[uint64]SignalAction{}}
 	if reply := (Syscalls{Memory: space, Signals: failing}).Handle(ctx, Call{Syscall: SysRtSigaction, Args: [6]uint64{10, 0x1000, 0, sigsetSize}}); reply.Errno != errno.Permission {
 		t.Fatalf("登记故障: %+v want EACCES", reply)
+	}
+}
+
+func TestTCGETSWritesOnlyKernelTermios(t *testing.T) {
+	ctx := t.Context()
+	space := newFakeMemory()
+	const address = 0x1000
+	if err := space.Write(ctx, address+36, []byte{0xa5}); err != nil {
+		t.Fatal(err)
+	}
+	syscalls := Syscalls{Memory: space}
+	terminal := fd.Terminal{State: fd.TerminalState{Canonical: true, Echo: true}}
+	if reply := syscalls.getTermios(ctx, address, terminal); reply.Errno != "" {
+		t.Fatalf("TCGETS: %+v", reply)
+	}
+	var result [37]byte
+	if err := space.Read(ctx, address, result[:]); err != nil {
+		t.Fatal(err)
+	}
+	if result[16] != 0 || result[17] != 3 || result[36] != 0xa5 {
+		t.Fatalf("unexpected kernel termios layout: %x", result)
+	}
+}
+
+func TestCloseReleasesProcessRecordLocks(t *testing.T) {
+	ctx := t.Context()
+	const inode, owner = 17, 5
+	table := locks.New()
+	if err := table.Set(inode, owner, locks.Range{}, locks.Write); err != nil {
+		t.Fatal(err)
+	}
+	syscalls := Syscalls{
+		Descriptors: &fakeDescriptors{get: &lockableFD{inode: inode}},
+		Identity:    &Identity{PID: owner},
+		Locks:       table,
+	}
+	if reply := syscalls.Handle(ctx, Call{Syscall: SysClose, Args: [6]uint64{3}}); reply.Errno != "" {
+		t.Fatalf("close: %+v", reply)
+	}
+	if err := table.Set(inode, owner+1, locks.Range{}, locks.Write); err != nil {
+		t.Fatalf("lock after close: %v", err)
 	}
 }
 

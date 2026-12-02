@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path"
 	"strings"
 	"sync"
@@ -22,7 +21,6 @@ var nextNativeModelID atomic.Uint64
 type NativeModelVM struct {
 	machine *NativeVM
 	console *nativeModelConsole
-	root    *os.Root
 	id      string
 
 	nextTerminal atomic.Uint64
@@ -32,6 +30,9 @@ type NativeModelVM struct {
 
 // NewNativeModelVM 创建原生后端模型 VM；能力缺失时返回具名错误。
 func NewNativeModelVM(ctx context.Context, opts Options) (*NativeModelVM, error) {
+	if err := validateNativeOptions(opts); err != nil {
+		return nil, err
+	}
 	if _, err := probeNativeBackend(ctx); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrNativeCapability, err)
 	}
@@ -43,19 +44,13 @@ func newNativeModelVM(ctx context.Context, opts Options) (*NativeModelVM, error)
 	if err != nil {
 		return nil, err
 	}
-	root, err := os.OpenRoot(machine.root)
-	if err != nil {
-		_ = machine.Close(context.Background())
-		return nil, fmt.Errorf("open native model filesystem: %w", err)
-	}
 	session, err := machine.StartSession(ctx, nil)
 	if err != nil {
-		_ = root.Close()
 		_ = machine.Close(context.Background())
 		return nil, err
 	}
 	machineVM := &NativeModelVM{
-		machine: machine, root: root, id: fmt.Sprintf("native-vm-%d", nextNativeModelID.Add(1)),
+		machine: machine, id: fmt.Sprintf("native-vm-%d", nextNativeModelID.Add(1)),
 	}
 	machineVM.console = &nativeModelConsole{vm: machineVM, session: session}
 	return machineVM, nil
@@ -111,8 +106,7 @@ func (v *NativeModelVM) Shutdown(ctx context.Context) error {
 	}
 	v.closed = true
 	v.mu.Unlock()
-	rootErr := v.root.Close()
-	return errors.Join(rootErr, v.machine.Close(ctx))
+	return v.machine.Close(ctx)
 }
 
 type nativeModelConsole struct {
@@ -229,7 +223,7 @@ func (f nativeModelFilesystem) ReadFile(ctx context.Context, name string) ([]byt
 	if err := f.ready(ctx, name); err != nil {
 		return nil, err
 	}
-	return f.vm.root.ReadFile(f.resolve(name))
+	return f.vm.machine.files.ReadFile(f.resolve(name))
 }
 
 // WriteFile 写入客体文件；相对路径以 /work 为基准。
@@ -237,7 +231,7 @@ func (f nativeModelFilesystem) WriteFile(ctx context.Context, name string, data 
 	if err := f.ready(ctx, name); err != nil {
 		return err
 	}
-	return f.vm.root.WriteFile(f.resolve(name), data, 0o644)
+	return f.vm.machine.files.WriteFile(f.resolve(name), data, 0o644)
 }
 
 func (f nativeModelFilesystem) ready(ctx context.Context, name string) error {

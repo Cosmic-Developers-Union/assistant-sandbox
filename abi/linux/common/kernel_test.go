@@ -515,7 +515,7 @@ func TestStatfsAgainstRealQuota(t *testing.T) {
 		t.Fatalf("statfs: %+v", reply)
 	}
 	memory := syscalls.Memory.(*fakeMemory)
-	if blocks := binary.LittleEndian.Uint64([]byte{readByte(memory, 0x3000+8), readByte(memory, 0x3000+9), readByte(memory, 0x3000+10), readByte(memory, 0x3000+11), readByte(memory, 0x3000+12), readByte(memory, 0x3000+13), readByte(memory, 0x3000+14), readByte(memory, 0x3000+15)}); blocks != 2 {
+	if blocks := decodeStatfs(memory, 0x3000)["blocks"]; blocks != 2 {
 		t.Fatalf("blocks=%d want 2", blocks)
 	}
 
@@ -527,13 +527,9 @@ func TestStatfsAgainstRealQuota(t *testing.T) {
 	if reply := syscalls.Handle(ctx, Call{Syscall: SysFstatfs, Args: [6]uint64{filefd, 0x3000}}); reply.Errno != "" {
 		t.Fatalf("fstatfs: %+v", reply)
 	}
-	if blocks := binary.LittleEndian.Uint64([]byte{readByte(memory, 0x3000+8), readByte(memory, 0x3000+9), readByte(memory, 0x3000+10), readByte(memory, 0x3000+11), readByte(memory, 0x3000+12), readByte(memory, 0x3000+13), readByte(memory, 0x3000+14), readByte(memory, 0x3000+15)}); blocks != 2 {
+	if blocks := decodeStatfs(memory, 0x3000)["blocks"]; blocks != 2 {
 		t.Fatalf("fstatfs blocks=%d want 2", blocks)
 	}
-}
-
-func readByte(memory *fakeMemory, address uint64) byte {
-	return memory.data[address]
 }
 
 func TestDupAndFcntlFlagsAgainstRealFileSystem(t *testing.T) {

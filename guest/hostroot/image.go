@@ -4,10 +4,8 @@ package hostroot
 import (
 	"archive/tar"
 	"bytes"
-	"compress/gzip"
 	"context"
 	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -16,11 +14,14 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
+
+	"github.com/klauspost/compress/zstd"
 )
 
 const (
-	// ArchiveSHA256 锁定 rootfs-amd64.tar.gz 的内容。
-	ArchiveSHA256   = "47ee80d8292f48036698d383eafbfca20764e7cd978eab2d674b536a0e1cab2a"
+	// ArchiveSHA256 锁定 rootfs-amd64.tar.zst 的内容。
+	ArchiveSHA256   = "7a6a5ea55325942b6966f3446c9c83a1405ab82001a1306346e5d6125db91ec0"
 	maxArchiveBytes = 512 << 20
 	maxFileBytes    = 128 << 20
 )
@@ -30,26 +31,84 @@ var (
 	ErrInvalidArchive = errors.New("invalid amd64 root filesystem")
 )
 
-// Verify 校验固定摘要、gzip/tar 完整性和必需运行时路径。
-func Verify(archive []byte) error {
-	digest := sha256.Sum256(archive)
-	if hex.EncodeToString(digest[:]) != ArchiveSHA256 {
-		return fmt.Errorf("%w: sha256=%s want %s", ErrInvalidArchive, hex.EncodeToString(digest[:]), ArchiveSHA256)
-	}
-	reader, err := gzip.NewReader(bytes.NewReader(archive))
+var initBinary = sync.OnceValues(func() ([]byte, error) {
+	reader, err := openArchive(Archive())
 	if err != nil {
-		return fmt.Errorf("%w: gzip: %w", ErrInvalidArchive, err)
+		return nil, err
 	}
-	defer func() { _ = reader.Close() }()
+	defer reader.Close()
+	// The build puts the trusted helper first among files so capability
+	// probes can start without decompressing the rest of the image.
+	files := tar.NewReader(reader)
+	for {
+		header, err := files.Next()
+		if err != nil {
+			return nil, fmt.Errorf("%w: read assistant-init: %w", ErrInvalidArchive, err)
+		}
+		if header.Typeflag == tar.TypeDir {
+			continue
+		}
+		if cleanArchivePath(header.Name) != "usr/bin/assistant-init" ||
+			header.Typeflag != tar.TypeReg || header.Size <= 0 || header.Size > maxFileBytes {
+			return nil, fmt.Errorf("%w: first archive file must be assistant-init", ErrInvalidArchive)
+		}
+		return io.ReadAll(files)
+	}
+})
+
+func openArchive(archive []byte) (*zstd.Decoder, error) {
+	if digest := fmt.Sprintf("%x", sha256.Sum256(archive)); digest != ArchiveSHA256 {
+		return nil, fmt.Errorf("%w: sha256=%s want %s", ErrInvalidArchive, digest, ArchiveSHA256)
+	}
+	reader, err := zstd.NewReader(bytes.NewReader(archive),
+		zstd.WithDecoderConcurrency(2), zstd.WithDecoderMaxMemory(maxArchiveBytes))
+	if err != nil {
+		return nil, fmt.Errorf("%w: zstd: %w", ErrInvalidArchive, err)
+	}
+	return reader, nil
+}
+
+// WriteInit writes the trusted init from the verified embedded archive.
+func WriteInit(destination io.Writer) error {
+	binary, err := initBinary()
+	if err != nil {
+		return err
+	}
+	_, err = destination.Write(binary)
+	return err
+}
+
+// Verify 校验固定摘要、Zstandard/tar 完整性和必需运行时路径。
+func Verify(archive []byte) error {
+	return walkArchive(context.Background(), archive, nil)
+}
+
+// Extract 校验镜像并解包到调用方提供的空目录。
+func Extract(ctx context.Context, archive []byte, destination string) error {
+	return walkArchive(ctx, archive, func(name string, header *tar.Header, files io.Reader) error {
+		return extractEntry(destination, name, header, files)
+	})
+}
+
+func walkArchive(ctx context.Context, archive []byte, visit func(string, *tar.Header, io.Reader) error) error {
+	reader, err := openArchive(archive)
+	if err != nil {
+		return err
+	}
+	defer reader.Close()
 	files := tar.NewReader(reader)
 	required := map[string]bool{
 		"bin/bash": false, "bin/sh": false,
 		"usr/bin/node": false, "usr/bin/python3.12": false,
-		"usr/bin/assistant-init":  false,
-		"lib/ld-musl-x86_64.so.1": false,
+		"usr/bin/assistant-init": false, "lib/ld-musl-x86_64.so.1": false,
+		"usr/bin/git": false, "usr/bin/npm": false, "usr/bin/cc": false,
+		"sbin/apk": false, "usr/lib/tcc/libtcc1.a": false,
 	}
 	var total int64
 	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		header, err := files.Next()
 		if errors.Is(err, io.EOF) {
 			break
@@ -57,14 +116,23 @@ func Verify(archive []byte) error {
 		if err != nil {
 			return fmt.Errorf("%w: tar: %w", ErrInvalidArchive, err)
 		}
-		total += header.Size
-		if total > maxArchiveBytes {
-			return fmt.Errorf("%w: expanded size exceeds %d", ErrInvalidArchive, maxArchiveBytes)
-		}
 		name := cleanArchivePath(header.Name)
+		if header.Size < 0 || header.Size > maxFileBytes || total+header.Size > maxArchiveBytes {
+			return fmt.Errorf("%w: size limit at %s", ErrInvalidArchive, name)
+		}
+		total += header.Size
 		if _, ok := required[name]; ok && header.Typeflag != tar.TypeDir {
 			required[name] = true
 		}
+		if visit != nil && name != "." && name != "" {
+			if err := visit(name, header, files); err != nil {
+				return err
+			}
+		}
+	}
+	// Read past the tar end markers to check the compressed frame's checksum.
+	if _, err := io.Copy(io.Discard, reader); err != nil {
+		return fmt.Errorf("%w: finish zstd frame: %w", ErrInvalidArchive, err)
 	}
 	for name, found := range required {
 		if !found {
@@ -74,64 +142,34 @@ func Verify(archive []byte) error {
 	return nil
 }
 
-// Extract 把已校验镜像安全解包到 destination。调用方应传入新的空目录。
-func Extract(ctx context.Context, archive []byte, destination string) error {
-	if err := Verify(archive); err != nil {
-		return err
+func extractEntry(destination, name string, header *tar.Header, files io.Reader) error {
+	target := path.Join(destination, name)
+	if err := ensureParents(destination, target); err != nil {
+		return fmt.Errorf("%w: %s: %w", ErrInvalidArchive, name, err)
 	}
-	reader, err := gzip.NewReader(bytes.NewReader(archive))
-	if err != nil {
-		return fmt.Errorf("%w: %w", ErrInvalidArchive, err)
-	}
-	defer func() { _ = reader.Close() }()
-	files := tar.NewReader(reader)
-	var total int64
-	for {
-		if err := ctx.Err(); err != nil {
-			return err
+	switch header.Typeflag {
+	case tar.TypeDir:
+		if err := os.MkdirAll(target, archiveMode(header.Mode)|0o700); err != nil {
+			return fmt.Errorf("%w: mkdir %s: %w", ErrInvalidArchive, name, err)
 		}
-		header, err := files.Next()
-		if errors.Is(err, io.EOF) {
-			return nil
+	case tar.TypeReg:
+		if err := extractFile(target, files, header.Size, archiveMode(header.Mode)); err != nil {
+			return fmt.Errorf("%w: file %s: %w", ErrInvalidArchive, name, err)
 		}
-		if err != nil {
-			return fmt.Errorf("%w: %w", ErrInvalidArchive, err)
+	case tar.TypeSymlink:
+		if err := os.Symlink(header.Linkname, target); err != nil {
+			return fmt.Errorf("%w: symlink %s: %w", ErrInvalidArchive, name, err)
 		}
-		name := cleanArchivePath(header.Name)
-		if name == "." || name == "" {
-			continue
+	case tar.TypeLink:
+		source := path.Join(destination, cleanArchivePath(header.Linkname))
+		if !withinRoot(destination, source) {
+			return fmt.Errorf("%w: hardlink escapes root: %s", ErrInvalidArchive, header.Linkname)
 		}
-		if header.Size < 0 || header.Size > maxFileBytes || total+header.Size > maxArchiveBytes {
-			return fmt.Errorf("%w: size limit at %s", ErrInvalidArchive, name)
-		}
-		total += header.Size
-		target := path.Join(destination, name)
-		if err := ensureParents(destination, target); err != nil {
-			return fmt.Errorf("%w: %s: %w", ErrInvalidArchive, name, err)
-		}
-		switch header.Typeflag {
-		case tar.TypeDir:
-			if err := os.MkdirAll(target, archiveMode(header.Mode)|0o700); err != nil {
-				return fmt.Errorf("%w: mkdir %s: %w", ErrInvalidArchive, name, err)
-			}
-		case tar.TypeReg:
-			if err := extractFile(target, files, header.Size, archiveMode(header.Mode)); err != nil {
-				return fmt.Errorf("%w: file %s: %w", ErrInvalidArchive, name, err)
-			}
-		case tar.TypeSymlink:
-			if err := os.Symlink(header.Linkname, target); err != nil {
-				return fmt.Errorf("%w: symlink %s: %w", ErrInvalidArchive, name, err)
-			}
-		case tar.TypeLink:
-			source := path.Join(destination, cleanArchivePath(header.Linkname))
-			if !withinRoot(destination, source) {
-				return fmt.Errorf("%w: hardlink escapes root: %s", ErrInvalidArchive, header.Linkname)
-			}
-			if err := os.Link(source, target); err != nil {
-				return fmt.Errorf("%w: hardlink %s: %w", ErrInvalidArchive, name, err)
-			}
+		if err := os.Link(source, target); err != nil {
+			return fmt.Errorf("%w: hardlink %s: %w", ErrInvalidArchive, name, err)
 		}
 	}
+	return nil
 }
 
 func archiveMode(mode int64) fs.FileMode {

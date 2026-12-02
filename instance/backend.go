@@ -26,6 +26,10 @@ var (
 	ErrBackendUnavailable = errors.New("requested backend unavailable")
 	// ErrNativeWorkBudgetUnsupported 表示原生后端不能解释 RISC-V 指令预算。
 	ErrNativeWorkBudgetUnsupported = errors.New("native backend does not support instruction Work budgets")
+	// ErrNativeResourceBudgetUnsupported signals unsupported per-session or per-process limits.
+	ErrNativeResourceBudgetUnsupported = errors.New("native backend does not support the requested resource budgets")
+	// ErrNativeStrictWXUnsupported signals that the native backend cannot enforce strict W^X.
+	ErrNativeStrictWXUnsupported = errors.New("native backend does not support strict guest W^X")
 )
 
 // BackendInstance 是选择层需要的最小生命周期契约；具体后端可额外实现
@@ -62,6 +66,9 @@ type backendProbe func(context.Context) (BackendCapabilities, error)
 type Selection struct {
 	Backend  Backend
 	Instance BackendInstance
+
+	// NativeUnavailable records why automatic selection fell back to RISC-V.
+	NativeUnavailable error
 }
 
 func (s *Selection) Close(ctx context.Context) error {
@@ -104,31 +111,32 @@ func selectBackend(
 	}
 
 	selected := requested
-	switch selected {
-	case BackendAuto:
-		selected = BackendRISC64
-		if _, registered := factories[BackendNativeAMD64]; registered && environment.goos == "linux" && environment.goarch == "amd64" {
-			capabilities, err := probe(ctx)
-			if err == nil && capabilities.available() {
-				selected = BackendNativeAMD64
-			}
+	var nativeUnavailable error
+	if requested != BackendRISC64 {
+		_, registered := factories[BackendNativeAMD64]
+		switch {
+		case environment.goos != "linux" || environment.goarch != "amd64":
+			nativeUnavailable = ErrNativeArchitecture
+		case !registered:
+			nativeUnavailable = ErrBackendUnavailable
+		case !opts.AllowGuestRWX:
+			nativeUnavailable = ErrNativeStrictWXUnsupported
+		default:
+			nativeUnavailable = checkNativeCapabilities(ctx, probe)
 		}
-	case BackendNativeAMD64:
-		if environment.goos != "linux" || environment.goarch != "amd64" {
-			return nil, ErrNativeArchitecture
-		}
-		if _, registered := factories[BackendNativeAMD64]; !registered {
-			return nil, ErrBackendUnavailable
-		}
-		capabilities, err := probe(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("%w: %w", ErrNativeCapability, err)
-		}
-		if !capabilities.available() {
-			return nil, fmt.Errorf("%w: %+v", ErrNativeCapability, capabilities)
+		switch {
+		case nativeUnavailable == nil:
+			selected = BackendNativeAMD64
+		case requested == BackendNativeAMD64:
+			return nil, nativeUnavailable
+		default:
+			selected = BackendRISC64
 		}
 	}
 
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	factory, ok := factories[selected]
 	if !ok {
 		return nil, fmt.Errorf("%w: %s", ErrBackendUnavailable, selected)
@@ -146,7 +154,18 @@ func selectBackend(
 	if instance == nil {
 		return nil, fmt.Errorf("%w: %s factory returned nil", ErrBackendUnavailable, selected)
 	}
-	return &Selection{Backend: selected, Instance: instance}, nil
+	return &Selection{Backend: selected, Instance: instance, NativeUnavailable: nativeUnavailable}, nil
+}
+
+func checkNativeCapabilities(ctx context.Context, probe backendProbe) error {
+	capabilities, err := probe(ctx)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrNativeCapability, err)
+	}
+	if !capabilities.available() {
+		return fmt.Errorf("%w: %+v", ErrNativeCapability, capabilities)
+	}
+	return nil
 }
 
 type riscvBackendFactory struct{}

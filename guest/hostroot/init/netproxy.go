@@ -1,3 +1,5 @@
+//go:build linux && amd64
+
 package main
 
 import (
@@ -12,35 +14,62 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
+
+	"golang.org/x/sys/unix"
 )
 
-func startEgressProxy() error {
+func startEgressProxy(socketDirFD int) error {
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		return fmt.Errorf("create egress readiness pipe: %w", err)
+	}
+	defer func() { _ = reader.Close() }()
 	attributes := &syscall.ProcAttr{
-		Env:   minimalEnvironment(),
-		Files: []uintptr{0, 1, 2},
+		Env:   []string{"GOMAXPROCS=1"},
+		Files: []uintptr{0, 1, 2, writer.Fd(), uintptr(socketDirFD)},
 		Sys:   &syscall.SysProcAttr{Setpgid: true},
 	}
-	_, err := syscall.ForkExec("/usr/bin/assistant-init", []string{ //nolint:gosec // fixed helper path and arguments; environment is minimal
-		"assistant-init", "netproxy", "--unix-path", nativeEgressSocket,
-		"--listen", "127.0.0.1:18080",
-	}, attributes)
+	// This resolves to the executing, trusted init in the caller's procfs.
+	_, err = syscall.ForkExec("/proc/self/exe", []string{"assistant-init", "netproxy"}, attributes) //nolint:gosec // re-exec the sealed helper with fixed arguments
+	_ = writer.Close()
 	if err != nil {
 		return fmt.Errorf("start guest egress proxy: %w", err)
+	}
+	if err := reader.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		return err
+	}
+	result, err := io.ReadAll(io.LimitReader(reader, 4096))
+	if err != nil {
+		return fmt.Errorf("wait for guest egress proxy: %w", err)
+	}
+	if string(result) != "READY" {
+		return fmt.Errorf("guest egress proxy failed to listen: %q", result)
 	}
 	return nil
 }
 
-const nativeEgressSocket = "/.assistant-egress.sock"
-
-func runNetProxy(arguments []string) int {
-	unixPath, listenAddress, err := parseNetProxyArguments(arguments)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
+func runNetProxy() int {
+	const readyFD, socketDirFD = 3, 4
+	ready := os.NewFile(readyFD, "egress-ready")
+	unix.CloseOnExec(socketDirFD)
+	// Prevent the guest from borrowing the broker's explicitly passed host
+	// directory descriptor through procfs.
+	if err := unix.Prctl(unix.PR_SET_DUMPABLE, 0, 0, 0, 0); err != nil {
+		_, _ = fmt.Fprint(ready, err)
+		_ = ready.Close()
 		return 125
 	}
-	listener, err := net.Listen("tcp", listenAddress)
+	listener, err := net.Listen("tcp4", "127.0.0.1:18080")
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		_, _ = fmt.Fprint(ready, err)
+		_ = ready.Close()
+		return 125
+	}
+	defer func() { _ = listener.Close() }()
+	_, err = io.WriteString(ready, "READY")
+	_ = ready.Close()
+	if err != nil {
 		return 125
 	}
 	for {
@@ -48,15 +77,8 @@ func runNetProxy(arguments []string) int {
 		if err != nil {
 			return 125
 		}
-		go serveNetProxy(connection, unixPath)
+		go serveNetProxy(connection, fdPath(socketDirFD)+"/egress.sock")
 	}
-}
-
-func parseNetProxyArguments(arguments []string) (string, string, error) {
-	if len(arguments) != 4 || arguments[0] != "--unix-path" || arguments[2] != "--listen" {
-		return "", "", errors.New("usage: assistant-init netproxy --unix-path PATH --listen ADDRESS")
-	}
-	return arguments[1], arguments[3], nil
 }
 
 func serveNetProxy(client net.Conn, unixPath string) {
@@ -68,14 +90,42 @@ func serveNetProxy(client net.Conn, unixPath string) {
 		return
 	}
 	requestPath := target
+	var contentLength int64
+	var hasLength bool
 	if method != "CONNECT" {
 		parsed, err := url.Parse(target)
-		if err != nil || parsed.Host == "" {
+		if err != nil || parsed.Hostname() == "" || parsed.User != nil || parsed.Scheme != "http" {
 			writeProxyError(client, "400 Bad Request")
 			return
 		}
-		target = parsed.Host
+		port := parsed.Port()
+		if port == "" {
+			port = "80"
+		}
+		target = net.JoinHostPort(parsed.Hostname(), port)
 		requestPath = parsed.RequestURI()
+		for _, header := range headers {
+			name, value, ok := strings.Cut(header, ":")
+			if !ok {
+				writeProxyError(client, "400 Bad Request")
+				return
+			}
+			switch strings.ToLower(strings.TrimSpace(name)) {
+			case "transfer-encoding":
+				writeProxyError(client, "501 Not Implemented")
+				return
+			case "content-length":
+				length, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64)
+				if hasLength || err != nil || length < 0 {
+					writeProxyError(client, "400 Bad Request")
+					return
+				}
+				hasLength, contentLength = true, length
+			case "expect":
+				writeProxyError(client, "417 Expectation Failed")
+				return
+			}
+		}
 	}
 	upstream, err := net.Dial("unix", unixPath) //nolint:gosec // unixPath is a fixed helper argument, not guest-controlled
 	if err != nil {
@@ -103,14 +153,11 @@ func serveNetProxy(client net.Conn, unixPath string) {
 	if _, err := fmt.Fprintf(upstream, "%s %s %s\r\n", method, requestPath, protocol); err != nil {
 		return
 	}
-	contentLength := int64(0)
 	for _, header := range headers {
-		if strings.HasPrefix(strings.ToLower(header), "proxy-connection:") {
+		name, _, _ := strings.Cut(header, ":")
+		switch strings.ToLower(strings.TrimSpace(name)) {
+		case "connection", "proxy-connection", "proxy-authorization":
 			continue
-		}
-		if strings.HasPrefix(strings.ToLower(header), "content-length:") {
-			_, value, _ := strings.Cut(header, ":")
-			contentLength, _ = strconv.ParseInt(strings.TrimSpace(value), 10, 64)
 		}
 		if _, err := io.WriteString(upstream, header+"\r\n"); err != nil {
 			return
@@ -158,17 +205,18 @@ func readProxyRequest(reader *bufio.Reader) (string, string, string, []string, e
 func readProxyLine(reader *bufio.Reader) (string, error) {
 	var line strings.Builder
 	for {
-		part, err := reader.ReadString('\n')
-		line.WriteString(part)
+		part, err := reader.ReadSlice('\n')
+		line.Write(part)
 		if line.Len() > 64<<10 {
 			return "", errors.New("proxy line too large")
+		}
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
 		}
 		if err != nil {
 			return "", err
 		}
-		if strings.HasSuffix(part, "\n") {
-			return strings.TrimRight(part, "\r\n"), nil
-		}
+		return strings.TrimRight(line.String(), "\r\n"), nil
 	}
 }
 

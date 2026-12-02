@@ -742,35 +742,26 @@ func (h *heap) Grow(ctx context.Context, target uint64) (uint64, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
-	if target == 0 {
+	if target < h.start || target > h.limit {
 		return h.brk, nil
 	}
-	if target <= h.brk {
-		if target < h.start {
-			target = h.start
+	current, end := alignPage(h.brk), alignPage(target)
+	switch {
+	case end < current:
+		if err := h.table.Unmap(ctx, end, current); err != nil {
+			return h.brk, nil
 		}
-		target = alignPage(target)
-		if target < h.brk {
-			if err := h.table.Unmap(ctx, target, h.brk); err != nil {
-				return h.brk, nil
-			}
-			h.release(ctx, h.brk-target)
-			h.brk = target
+		h.release(ctx, current-end)
+	case end > current:
+		size := end - current
+		if err := h.charge(ctx, size); err != nil {
+			return h.brk, nil
 		}
-		return h.brk, nil
-	}
-	target = alignPage(target)
-	if target > h.limit {
-		return h.brk, nil
-	}
-	size := target - h.brk
-	if err := h.charge(ctx, size); err != nil {
-		return h.brk, nil
-	}
-	region := memory.Region{Start: h.brk, End: target, Prot: memory.ProtRead | memory.ProtWrite, Name: "heap"}
-	if err := h.table.Map(ctx, region); err != nil {
-		h.release(ctx, size)
-		return h.brk, nil
+		region := memory.Region{Start: current, End: end, Prot: memory.ProtRead | memory.ProtWrite, Name: "heap"}
+		if err := h.table.Map(ctx, region); err != nil {
+			h.release(ctx, size)
+			return h.brk, nil
+		}
 	}
 	h.brk = target
 	return h.brk, nil
@@ -1145,6 +1136,15 @@ type processForker struct {
 }
 
 func (f processForker) Fork(ctx context.Context) (uint64, error) {
+	return f.ForkWithTID(ctx, common.CloneRequest{})
+}
+
+func (f processForker) ForkWithTID(ctx context.Context, request common.CloneRequest) (uint64, error) {
+	parentRuntime, _ := f.space.Annotation().(*spaceRuntime)
+	if parentRuntime != nil && parentRuntime.heap != nil {
+		parentRuntime.heap.mu.Lock()
+		defer parentRuntime.heap.mu.Unlock()
+	}
 	child, childSpace, err := f.control.Fork()
 	if err != nil {
 		return 0, err
@@ -1154,6 +1154,25 @@ func (f processForker) Fork(ctx context.Context) (uint64, error) {
 		// E10 原语克隆;内核托管路径返回克隆后的子空间。
 		childSpace, err = f.space.Clone()
 		if err != nil {
+			return 0, err
+		}
+	}
+	if parentRuntime != nil && parentRuntime.heap != nil {
+		childRuntime := spaceRuntimeOf(childSpace, child, f.plan)
+		childRuntime.heap.brk = parentRuntime.heap.brk
+	}
+	if request.ChildTIDPtr != 0 {
+		var value [4]byte
+		binary.LittleEndian.PutUint32(value[:], uint32(child.ID)) //nolint:gosec // Linux PID is a 32-bit value.
+		if err := childSpace.Write(ctx, request.ChildTIDPtr, value[:]); err != nil {
+			_ = child.Control.Finish(f.parent.ID, child.ID, 125)
+			return 0, err
+		}
+	}
+	tidAddress, hasTIDAddress := child.Control.(proc.TidAddressControl)
+	if hasTIDAddress && request.ClearTID != 0 {
+		if err := tidAddress.SetTidAddress(request.ClearTID); err != nil {
+			_ = child.Control.Finish(f.parent.ID, child.ID, 125)
 			return 0, err
 		}
 	}
@@ -1233,6 +1252,11 @@ func (f processForker) Fork(ctx context.Context) (uint64, error) {
 			return
 		}
 		code, runErr := runner.Run(runCtx)
+		if hasTIDAddress {
+			tidAddress.ClearTidAtExit(context.WithoutCancel(runCtx), func(ctx context.Context, address uint64, data []byte) error {
+				return childSpace.Write(ctx, address, data)
+			})
+		}
 		if pending := signal.Number(interrupted.Load()); pending.Valid() {
 			if finisher, ok := child.Control.(interface {
 				FinishSignaled(proc.PID, signal.Number) error
@@ -1700,12 +1724,6 @@ func (p *processExec) Exec(ctx context.Context, path string, argv, envp []string
 		}
 		return err
 	}
-	// brk 随新映像布局重建,堆起始不得沿用旧布局。vfork 子进程的
-	// 每空间装载状态随新表重建。
-	p.handler.Heap = newHeap(target, p.process, plan)
-	if p.vf != nil {
-		p.handler.Mapper = newMapper(target, p.process, plan)
-	}
 	// 动态程序入口为解释器(AT_BASE/AT_ENTRY/AT_PHDR 已在主计划
 	// 初始栈,见 F06);静态程序为主程序入口。
 	initial := cpu.Machine{PC: loaded.Entry(), Registers: make([]uint64, 32), Floats: make([]uint64, 32)}
@@ -1724,6 +1742,22 @@ func (p *processExec) Exec(ctx context.Context, path string, argv, envp []string
 			return err
 		}
 		p.space = target
+	}
+	runtime := &spaceRuntime{heap: newHeap(target, p.process, plan), mapper: newMapper(target, p.process, plan)}
+	target.SetAnnotation(runtime)
+	p.handler.Heap = runtime.heap
+	p.handler.Mapper = runtime.mapper
+	if spawner, ok := p.handler.Spawner.(processForker); ok {
+		spawner.space, spawner.plan = target, plan
+		p.handler.Spawner = spawner
+	}
+	if vforker, ok := p.handler.Vforker.(processVforker); ok {
+		vforker.space, vforker.plan = target, plan
+		p.handler.Vforker = vforker
+	}
+	if threader, ok := p.handler.Threader.(processThreader); ok {
+		threader.space, threader.plan = target, plan
+		p.handler.Threader = threader
 	}
 	if control, ok := p.process.Control.(proc.ExecControl); ok {
 		if err := control.ResetForExec(path, finalArgv, environmentFromList(envp)); err != nil {

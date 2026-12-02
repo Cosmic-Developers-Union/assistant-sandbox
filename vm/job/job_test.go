@@ -112,6 +112,13 @@ func TestSignalGroupDispatch(t *testing.T) {
 	if err := table.SetPGID(init, member.ID, worker.ID); err != nil {
 		t.Fatal(err)
 	}
+	thread, err := table.CreateThread(worker.ID, "worker")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := table.Start(thread.ID); err != nil {
+		t.Fatal(err)
+	}
 	var got []proc.PID
 	dispatch := func(pid proc.PID, n signal.Number) error {
 		got = append(got, pid)

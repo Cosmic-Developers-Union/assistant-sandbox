@@ -54,6 +54,11 @@ type SystemViewer interface {
 	SystemFiles(context.Context) (map[string][]byte, error)
 }
 
+// MountViewer provides the shared mount namespace for the VM's processes.
+type MountViewer interface {
+	MountFiles() (mounts, mountinfo string)
+}
+
 type FS struct {
 	provider Provider
 }
@@ -77,6 +82,8 @@ const (
 	statName    = "stat"
 	cgroupName  = "cgroup"
 	nsDir       = "ns"
+	mountsName  = "mounts"
+	mountInfo   = "mountinfo"
 )
 
 func isProcPath(path string) bool { return true }
@@ -160,6 +167,18 @@ func (f *FS) systemFiles(ctx context.Context) map[string][]byte {
 	return files
 }
 
+func (f *FS) mountFile(name string) (string, bool) {
+	view, ok := f.provider.(MountViewer)
+	if !ok {
+		return "", false
+	}
+	mounts, mountinfo := view.MountFiles()
+	if name == mountInfo {
+		return mountinfo, true
+	}
+	return mounts, true
+}
+
 func (f *FS) entryOf(ctx context.Context, pid proc.PID) (Entry, error) {
 	entries, err := f.provider.Processes(ctx)
 	if err != nil {
@@ -199,7 +218,7 @@ func (f *FS) stat(ctx context.Context, path string, follow bool) (stdfs.FileInfo
 	}
 
 	if segments[0] == selfLink {
-		if !follow {
+		if !follow && len(segments) == 1 {
 
 			return info{name: selfLink, mode: stdfs.ModeSymlink | 0o777}, nil
 		}
@@ -219,6 +238,11 @@ func (f *FS) stat(ctx context.Context, path string, follow bool) (stdfs.FileInfo
 	}
 	name := rest[0]
 	switch {
+	case (name == mountsName || name == mountInfo) && len(rest) == 1:
+		if content, ok := f.mountFile(name); ok {
+			return info{name: name, mode: 0o444, size: int64(len(content))}, nil
+		}
+		return nil, errno.NotFound
 	case name == statusName && len(rest) == 1:
 		content := statusOf(entry)
 		return info{name: statusName, mode: 0o444, size: int64(len(content))}, nil
@@ -295,6 +319,9 @@ func (f *FS) ReadDir(ctx context.Context, path string) ([]stdfs.DirEntry, error)
 			dirEntry{name: nsDir, mode: stdfs.ModeDir | 0o555},
 			dirEntry{name: exeLink, mode: stdfs.ModeSymlink | 0o777},
 			dirEntry{name: cwdLink, mode: stdfs.ModeSymlink | 0o777},
+		}
+		if _, ok := f.provider.(MountViewer); ok {
+			out = append(out, dirEntry{name: mountsName, mode: 0o444}, dirEntry{name: mountInfo, mode: 0o444})
 		}
 		sortEntries(out)
 		return out, nil
@@ -411,6 +438,13 @@ func (f *FS) Open(ctx context.Context, path string, flags uint32, mode stdfs.Fil
 		return nil, errno.Wrap(errno.IsDirectory, "是目录: "+path)
 	}
 	switch rest[0] {
+	case mountsName, mountInfo:
+		if len(rest) == 1 {
+			if content, ok := f.mountFile(rest[0]); ok {
+				return newFile(rest[0], []byte(content)), nil
+			}
+		}
+		return nil, errno.NotFound
 	case statusName:
 		if len(rest) != 1 {
 			return nil, errno.Wrap(errno.NotFound, "没有该条目: "+path)

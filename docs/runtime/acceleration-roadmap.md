@@ -90,3 +90,42 @@ CPython 3.12 的 1M 次整数循环在客体中约退休 1.5×10^9 条 RISC-V
 - 若 3× 是硬性产品要求：应增加显式的“宿主原生运行时”后端，
   Python/Node/Go 直接运行宿主二进制，使用 namespace/seccomp/挂载
   提供隔离；代价是放弃 RISC-V ELF 兼容承诺，必须新增 ADR。
+
+## 受限会话的 x86-64 原型
+
+2026-12-02，在拒绝 user namespace UID 映射、cgroup v2 只读的会话中，
+以 UID 1000、有效 capabilities 为零启动 User-Mode Linux（UML）。
+使用签名 Debian 软件包中的 UML 6.12.113 和现有 x86-64 客体镜像的
+Bash 与 Node v22.23.5。测试仅运行已知测试程序。软件包来源见
+[Debian UML 软件包](https://packages.debian.org/trixie/user-mode-linux)。
+
+| 三次真实 PTY 测试的中位数 | initramfs | 只读磁盘镜像 |
+| --- | ---: | ---: |
+| 启动到 Bash 提示符 | 1.314 s | 0.984 s |
+| 输入 `node` 到 Node 提示符 | 0.278 s | 0.363 s |
+| 1 亿次整数异或循环 | 1.953 s | 1.516 s |
+
+六次均确认 `process.arch === 'x64'`、计算结果为 `0`，并在退出 Node
+后返回 Bash。只读磁盘镜像的 Bash 启动达到现有门槛，Node 就绪仍超出
+0.30 秒的门槛。完整启动及计算仍需按 [现有性能门禁](performance.md#linuxamd64-原生后端性能门禁x12)
+用发布构建复测。
+
+另用签名 Debian 6.12.117 源包从 `ARCH=um` 的 x86-64 defconfig 构建内核，
+关闭 `HOSTFS`、`UML_NET`、`MCONSOLE`、`VIRTIO_UML` 与模块加载。
+只读磁盘与内存镜像各完成五次 PTY 测试，均确认客体内无 `hostfs`，
+并取得以下中位数。
+
+| 指标 | 只读磁盘镜像 | initramfs |
+| --- | ---: | ---: |
+| 启动到 Bash 提示符 | 0.127 s | 0.433 s |
+| 输入 `node` 到 Node 提示符 | 0.370 s | 0.286 s |
+| 1 亿次整数异或循环 | 1.726 s | 2.108 s |
+| Ctrl-C 恢复 Node 提示符 | 0.019 s | 0.018 s |
+| `.exit` 返回 Bash 提示符 | 0.033 s | 0.032 s |
+
+内存镜像通过现有的启动、交互和退出时延门槛。完整 3× 计算与语言
+场景门禁仍待运行。
+
+CLI 已将同配置的内核随 linux/amd64 产物分发。在原生隔离能力不足时，默认
+交互会话与使用临时工作区的单次命令自动使用内嵌内核。其余不支持的配置
+仍可通过 RISC-V 兼容后端运行。完整语言场景和受限环境下的宿主目录映射仍待验证。

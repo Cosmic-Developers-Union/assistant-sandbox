@@ -17,7 +17,7 @@ import (
 	vmnet "github.com/Cosmic-Developers-Union/assistant-sandbox/vm/net"
 )
 
-const nativeEgressSocket = "/.assistant-egress.sock"
+const nativeEgressSocket = "egress.sock"
 
 type nativeEgress struct {
 	listener net.Listener
@@ -99,7 +99,12 @@ func (p *nativeEgress) serve(connection net.Conn) {
 		_, _ = io.WriteString(connection, "DENIED\n")
 		return
 	}
-	address, err := p.resolve(host)
+	address, err := netip.ParseAddr(host)
+	if err != nil {
+		address, err = p.policy.Resolve(p.ctx, net.DefaultResolver, vmnet.ProtocolTCP, host, uint16(port))
+	} else {
+		address = address.Unmap()
+	}
 	if err != nil {
 		_, _ = io.WriteString(connection, "DENIED\n")
 		return
@@ -118,6 +123,10 @@ func (p *nativeEgress) serve(connection net.Conn) {
 	}
 	defer func() { _ = upstream.Close() }()
 	p.mu.Lock()
+	if p.ctx.Err() != nil {
+		p.mu.Unlock()
+		return
+	}
 	p.conns[upstream] = struct{}{}
 	p.mu.Unlock()
 	defer func() {
@@ -141,17 +150,6 @@ func (p *nativeEgress) serve(connection net.Conn) {
 	_ = connection.Close()
 	_ = upstream.Close()
 	<-finished
-}
-
-func (p *nativeEgress) resolve(host string) (netip.Addr, error) {
-	if address, err := netip.ParseAddr(host); err == nil {
-		return address.Unmap(), nil
-	}
-	addresses, err := net.DefaultResolver.LookupNetIP(p.ctx, "ip", host)
-	if err != nil || len(addresses) == 0 {
-		return netip.Addr{}, err
-	}
-	return addresses[0].Unmap(), nil
 }
 
 func readNativeEgressTarget(connection net.Conn) (string, error) {

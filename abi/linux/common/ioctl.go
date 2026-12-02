@@ -24,9 +24,13 @@ const (
 	tiocsptlck = 0x40045431
 	fionbio    = 0x5421
 
-	termiosSize   = 60
+	termiosSize   = 36
+	termiosCFlag  = 8
 	termiosLFlag  = 12
-	termiosCCOff  = 16
+	termiosCCOff  = 17
+	termiosB38400 = 0x000f
+	termiosCS8    = 0x0030
+	termiosCREAD  = 0x0080
 	termiosICANON = 0x0002
 	termiosECHO   = 0x0008
 	termiosISIG   = 0x0001
@@ -200,6 +204,7 @@ func (s Syscalls) getTermios(ctx context.Context, address uint64, terminal fd.Te
 	if terminal.State.ISIG {
 		flags |= termiosISIG
 	}
+	binary.LittleEndian.PutUint32(raw[termiosCFlag:], termiosB38400|termiosCS8|termiosCREAD)
 	binary.LittleEndian.PutUint32(raw[termiosLFlag:], flags)
 	raw[termiosCCOff+0] = 0x03 // VINTR
 	raw[termiosCCOff+1] = 0x1c // VQUIT
@@ -208,8 +213,6 @@ func (s Syscalls) getTermios(ctx context.Context, address uint64, terminal fd.Te
 	raw[termiosCCOff+4] = 0x04 // VEOF
 	raw[termiosCCOff+5] = 0x00 // VTIME
 	raw[termiosCCOff+6] = 0x01 // VMIN
-	binary.LittleEndian.PutUint32(raw[48:], 38400)
-	binary.LittleEndian.PutUint32(raw[52:], 38400)
 	if err := s.Memory.Write(ctx, address, raw[:]); err != nil {
 		return Reply{Errno: errno.Fault}
 	}

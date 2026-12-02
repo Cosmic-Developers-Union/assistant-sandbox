@@ -112,7 +112,10 @@ func (t *Table) Set(key Key, holder uint64, rng Range, typ int) error {
 		return errno.Cancelled
 	}
 	if typ == UnLock {
-		t.releaseLocked(key, holder, rng)
+		if len(t.locks[key]) != 0 {
+			t.releaseLocked(key, holder, rng)
+			t.wake.WakeAll(wait.Data)
+		}
 		return nil
 	}
 	if conflict(t.locks[key], holder, rng, typ) != nil {

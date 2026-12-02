@@ -17,6 +17,13 @@ import sys
 from typing import Any, Iterable, Mapping, Sequence
 
 DEFAULT_GATE = 3.0
+NATIVE_LATENCY_LIMITS = {
+    "shell_ready_seconds": 1.0,
+    "node_ready_seconds": 0.30,
+    "startup_seconds": 1.25,
+    "interrupt_seconds": 2.0,
+    "exit_seconds": 2.0,
+}
 
 
 def _validated_samples(samples: Iterable[float], side: str) -> list[float]:
@@ -96,9 +103,45 @@ def evaluate_pair_samples(
     return evaluate_samples(host, guest, gate)
 
 
+def evaluate_latency(samples: Iterable[float], limit: float) -> dict[str, Any]:
+    """Gate the median and catch stalls more than twice the median limit."""
+
+    values = _validated_samples(samples, "guest")
+    median = statistics.median(values)
+    worst = max(values)
+    return {
+        "sample_count": len(values),
+        "samples": values,
+        "median_seconds": median,
+        "max_seconds": worst,
+        "median_limit_seconds": limit,
+        "max_limit_seconds": 2 * limit,
+        "passed": median <= limit and worst <= 2 * limit,
+    }
+
+
+def evaluate_node_repl(pairs: Sequence[Mapping[str, Mapping[str, Any]]]) -> dict[str, Any]:
+    bench = evaluate_pair_samples(pairs, "bench_seconds")
+    bitwise = evaluate_pair_samples(pairs, "bitwise_seconds")
+    latency = {
+        metric: evaluate_latency((pair["guest"][metric] for pair in pairs), limit)
+        for metric, limit in NATIVE_LATENCY_LIMITS.items()
+    }
+    return {
+        "bench": bench,
+        "bitwise": bitwise,
+        "latency": latency,
+        "ratio": bench["ratio"],
+        "gate": DEFAULT_GATE,
+        "passed": all(result["passed"] for result in (bench, bitwise, *latency.values())),
+    }
+
+
 def evaluate_fixture(fixture: Mapping[str, Any]) -> dict[str, Any]:
     """Evaluate the fixed-failure fixture format used by the unit tests."""
 
+    if "node_repl_pairs" in fixture:
+        return evaluate_node_repl(fixture["node_repl_pairs"])
     try:
         host = fixture["host_samples"]
         guest = fixture["guest_samples"]

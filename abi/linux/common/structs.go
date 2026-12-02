@@ -171,20 +171,18 @@ func encodeStatx(input StatInput, requested uint32) [statxSizeTotal]byte {
 	return out
 }
 
-// asm-generic struct statfs:84 有效字节 + 4 尾部对齐,共 88 字节。
+// RV64 的 struct statfs 使用 64 位字与 8 字节文件系统 ID。
 const (
 	statfsTypeOff  = 0x00
-	statfsBsizeOff = 0x04
-	statfsBlocks   = 0x08
-	statfsBfree    = 0x10
-	statfsBAvail   = 0x18
-	statfsFilesOff = 0x20
-	statfsFFree    = 0x28
-	statfsFsid     = 0x30
-	statfsNameLen  = 0x38
-	statfsFrsize   = 0x3c
-	statfsFlagsOff = 0x40
-	statfsSize     = 88
+	statfsBsizeOff = 0x08
+	statfsBlocks   = 0x10
+	statfsBfree    = 0x18
+	statfsBAvail   = 0x20
+	statfsFilesOff = 0x28
+	statfsFFree    = 0x30
+	statfsNameLen  = 0x40
+	statfsFrsize   = 0x48
+	statfsSize     = 120
 )
 
 // tmpfsMagic 是 memfs 型文件系统报告的 f_type(TMPFS_MAGIC)。
@@ -200,14 +198,11 @@ const statfsBlock = 4096
 // 未声明的配额按 0 报告(与"未配置容量"语义一致)。
 func encodeStatfs(bytesQuota, inodesQuota vmfs.Quota) [statfsSize]byte {
 	var out [statfsSize]byte
-	putU32 := func(offset int, value uint32) {
-		binary.LittleEndian.PutUint32(out[offset:], value)
-	}
 	putU64 := func(offset int, value uint64) {
 		binary.LittleEndian.PutUint64(out[offset:], value)
 	}
-	putU32(statfsTypeOff, tmpfsMagic)
-	putU32(statfsBsizeOff, statfsBlock)
+	putU64(statfsTypeOff, tmpfsMagic)
+	putU64(statfsBsizeOff, statfsBlock)
 	if bytesQuota.Declared {
 		putU64(statfsBlocks, bytesQuota.Total/statfsBlock)
 		putU64(statfsBfree, bytesQuota.Free/statfsBlock)
@@ -217,7 +212,7 @@ func encodeStatfs(bytesQuota, inodesQuota vmfs.Quota) [statfsSize]byte {
 		putU64(statfsFilesOff, inodesQuota.Total)
 		putU64(statfsFFree, inodesQuota.Free)
 	}
-	putU32(statfsNameLen, nameMax)
-	putU32(statfsFrsize, statfsBlock)
+	putU64(statfsNameLen, nameMax)
+	putU64(statfsFrsize, statfsBlock)
 	return out
 }

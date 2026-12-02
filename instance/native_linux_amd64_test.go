@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -21,6 +22,7 @@ import (
 	platformnet "github.com/Cosmic-Developers-Union/assistant-sandbox/platform/network"
 	vmnet "github.com/Cosmic-Developers-Union/assistant-sandbox/vm/net"
 	"github.com/Cosmic-Developers-Union/assistant-sandbox/vm/resources"
+	"golang.org/x/sys/unix"
 )
 
 func TestNativeVMIsolatesProcessAndResources(t *testing.T) {
@@ -168,6 +170,7 @@ func newNativeVMForTest(t *testing.T, opts Options) (*NativeVM, error) {
 		}
 		t.Skipf("linux/amd64 native isolation unavailable on this host: %v", err)
 	}
+	opts.AllowGuestRWX = true
 	machine, err := newNativeVM(t.Context(), opts)
 	if err != nil {
 		t.Fatal(err)
@@ -413,7 +416,13 @@ func TestNativeAuthorizedEgressProxy(t *testing.T) {
 		Prefix:   netip.MustParsePrefix("127.0.0.0/8"),
 		PortMin:  allowedPort,
 		PortMax:  allowedPort,
+	}, vmnet.EgressRule{
+		Protocol: vmnet.ProtocolTCP,
+		Prefix:   netip.MustParsePrefix("127.0.0.0/8"),
+		PortMin:  80,
+		PortMax:  80,
 	})
+	policy.PortMap = map[uint16]uint16{80: allowedPort}
 	machine, _ := newNativeVMForTest(t, Options{
 		HostNetwork: platformnet.Dialer{}, Egress: policy,
 	})
@@ -429,6 +438,12 @@ import urllib.request
 import urllib.error
 allowed = urllib.request.urlopen("http://127.0.0.2:%s/" % sys.argv[1]).read().decode()
 print(allowed)
+print("DEFAULT", urllib.request.urlopen("http://127.0.0.2/").read().decode())
+try:
+    streaming = urllib.request.Request("http://127.0.0.2/", data=iter([b"body"]))
+    urllib.request.urlopen(streaming)
+except urllib.error.HTTPError as error:
+    print("CHUNKED", error.code)
 try:
     urllib.request.urlopen("http://127.0.0.2:%s/" % sys.argv[2])
 except urllib.error.HTTPError as error:
@@ -447,8 +462,65 @@ else:
 		t.Fatalf("egress state=%+v err=%v output=%q", state, err, data)
 	}
 	data, err := os.ReadFile(output.Name())
-	if err != nil || !strings.Contains(string(data), "allowed") || !strings.Contains(string(data), "DENIED 502") {
+	if err != nil || string(data) != "allowed\nDEFAULT allowed\nCHUNKED 501\nDENIED 502\n" {
 		t.Fatalf("egress output=%q err=%v", data, err)
+	}
+}
+
+func TestNativeStorageAndShortProcessCleanup(t *testing.T) {
+	machine, _ := newNativeVMForTest(t, Options{})
+	t.Cleanup(func() { _ = machine.Close(context.Background()) })
+	var stat unix.Statfs_t
+	if err := unix.Fstatfs(int(machine.rootMount.Fd()), &stat); err != nil {
+		t.Fatal(err)
+	}
+	if stat.Type != unix.TMPFS_MAGIC || stat.Bsize <= 0 || stat.Blocks != (512<<20)/uint64(stat.Bsize) || stat.Files != 65536 {
+		t.Fatalf("unbounded or unexpected private storage: %+v", stat)
+	}
+	if err := machine.files.Remove("usr/bin/assistant-init"); err != nil {
+		t.Fatal(err)
+	}
+	const count = 8
+	results := make(chan error, count)
+	var waiters sync.WaitGroup
+	for range count {
+		waiters.Go(func() {
+			state, err := machine.Run(t.Context(), NativeExecSpec{Program: "/bin/true"})
+			if err == nil && state.Code != 0 {
+				err = errors.New("short guest command failed")
+			}
+			results <- err
+		})
+	}
+	waiters.Wait()
+	close(results)
+	for err := range results {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	machine.mu.Lock()
+	defer machine.mu.Unlock()
+	if len(machine.processes) != 0 {
+		t.Fatalf("short guest processes remained registered: %d", len(machine.processes))
+	}
+}
+
+func TestNativeRejectsUnsupportedResourceBudgets(t *testing.T) {
+	for _, opts := range []Options{
+		{Session: resources.Limits{Descriptors: 2}},
+		{Session: resources.Limits{Output: 2}},
+		{Session: resources.Limits{Files: 2}},
+		{Process: resources.Limits{Memory: 2}},
+		{Process: resources.Limits{Descriptors: 2}},
+		{Process: resources.Limits{Output: 2}},
+		{Process: resources.Limits{Files: 2}},
+		{ShmBytes: 4 << 20},
+	} {
+		opts.AllowGuestRWX = true
+		if _, err := newNativeVM(t.Context(), opts); !errors.Is(err, ErrNativeResourceBudgetUnsupported) {
+			t.Fatalf("options=%+v error=%v, want ErrNativeResourceBudgetUnsupported", opts, err)
+		}
 	}
 }
 

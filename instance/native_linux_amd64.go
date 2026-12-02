@@ -20,10 +20,12 @@ import (
 
 	"github.com/Cosmic-Developers-Union/assistant-sandbox/guest/hostroot"
 	"github.com/Cosmic-Developers-Union/assistant-sandbox/vm/errno"
+	"github.com/Cosmic-Developers-Union/assistant-sandbox/vm/resources"
+	"golang.org/x/sys/unix"
 )
 
-// NativeExecSpec 描述原生后端中的一次客体执行。文件句柄由调用方提供，
-// 父进程只把这些显式句柄和一个内部控制管道传给隔离子进程。
+// NativeExecSpec 描述一次原生客体执行。客体继承调用方提供的标准流。
+// 初始化句柄只由可信 init 和显式配置的出口代理持有。
 type NativeExecSpec struct {
 	Program string
 	Args    []string
@@ -32,6 +34,8 @@ type NativeExecSpec struct {
 	Stdin   *os.File
 	Stdout  *os.File
 	Stderr  *os.File
+
+	controllingTTY bool
 }
 
 // NativeExit 是原生客体进程的退出状态。
@@ -43,6 +47,12 @@ type NativeExit struct {
 // NativeVM 是 linux/amd64 原生后端的最小生命周期实现。
 type NativeVM struct {
 	root           string
+	scratch        string
+	helper         *os.File
+	mountpoint     string
+	rootMount      *os.File
+	files          *os.Root
+	egressDir      *os.File
 	cgroupParent   string
 	cgroup         string
 	processTimeout time.Duration
@@ -52,7 +62,14 @@ type NativeVM struct {
 	closed    bool
 	processes map[int]*NativeProcess
 	sessions  map[*NativeSession]struct{}
-	mounts    map[string]string
+	mounts    map[string]nativeMount
+}
+
+type nativeMount struct {
+	source string
+	file   *os.File
+	dev    uint64
+	inode  uint64
 }
 
 type nativeBackendFactory struct{}
@@ -67,9 +84,27 @@ func (nativeBackendFactory) New(ctx context.Context, opts Options) (BackendInsta
 	return machine, nil
 }
 
-func newNativeVM(ctx context.Context, opts Options) (*NativeVM, error) {
+func validateNativeOptions(opts Options) error {
 	if opts.Session.Work != 0 || opts.Process.Work != 0 {
-		return nil, ErrNativeWorkBudgetUnsupported
+		return ErrNativeWorkBudgetUnsupported
+	}
+	session := opts.Session
+	session.Memory = 0 // enforced by memory.max
+	if session != (resources.Limits{}) || opts.Process != (resources.Limits{}) || opts.ShmBytes > 0 {
+		return ErrNativeResourceBudgetUnsupported
+	}
+	if opts.MemoryBytes != 0 && opts.Session.Memory > opts.MemoryBytes {
+		return fmt.Errorf("session memory budget %d exceeds VM memory %d: %w", opts.Session.Memory, opts.MemoryBytes, errno.Invalid)
+	}
+	if !opts.AllowGuestRWX {
+		return ErrNativeStrictWXUnsupported
+	}
+	return nil
+}
+
+func newNativeVM(ctx context.Context, opts Options) (_ *NativeVM, err error) {
+	if err := validateNativeOptions(opts); err != nil {
+		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -81,38 +116,54 @@ func newNativeVM(ctx context.Context, opts Options) (*NativeVM, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrNativeCapability, err)
 	}
-	parent, leaf, err := createNativeCgroup(base, opts)
+	machine := &NativeVM{
+		processTimeout: time.Duration(opts.ProcessTimeout), //nolint:gosec // checked against MaxInt64 above
+		processes:      map[int]*NativeProcess{}, sessions: map[*NativeSession]struct{}{}, mounts: map[string]nativeMount{},
+	}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, machine.cleanup())
+		}
+	}()
+	machine.cgroupParent, machine.cgroup, err = createNativeCgroup(base, opts)
 	if err != nil {
 		return nil, err
 	}
-	cleanupCgroup := func() {
-		_ = os.Remove(leaf)
-		_ = os.Remove(parent)
-	}
-	root, err := os.MkdirTemp("", "assistant-native-")
+	machine.scratch, err = os.MkdirTemp("", "assistant-native-")
 	if err != nil {
-		cleanupCgroup()
-		return nil, fmt.Errorf("create native root directory: %w", err)
+		return nil, fmt.Errorf("create native control directory: %w", err)
 	}
-	if err := hostroot.Extract(ctx, hostroot.Archive(), root); err != nil {
-		_ = os.RemoveAll(root)
-		cleanupCgroup()
+	machine.mountpoint, err = nativeMountpoint(machine.scratch)
+	if err != nil {
+		return nil, err
+	}
+	machine.helper, err = createNativeInit()
+	if err != nil {
+		return nil, err
+	}
+	machine.rootMount, err = createNativeRoot(ctx, machine.helper)
+	if err != nil {
+		return nil, err
+	}
+	machine.root = nativeFDPath(machine.rootMount)
+	if err := hostroot.Extract(ctx, hostroot.Archive(), machine.root); err != nil {
 		return nil, fmt.Errorf("extract native root filesystem: %w", err)
 	}
-	var egress *nativeEgress
+	machine.files, err = os.OpenRoot(machine.root)
+	if err != nil {
+		return nil, fmt.Errorf("open native filesystem: %w", err)
+	}
 	if opts.HostNetwork != nil || opts.Egress != nil {
-		egress, err = startNativeEgress(root, opts.HostNetwork, opts.Egress)
+		machine.egressDir, err = createNativeRoot(ctx, machine.helper)
 		if err != nil {
-			_ = os.RemoveAll(root)
-			cleanupCgroup()
+			return nil, err
+		}
+		machine.egress, err = startNativeEgress(nativeFDPath(machine.egressDir), opts.HostNetwork, opts.Egress)
+		if err != nil {
 			return nil, err
 		}
 	}
-	return &NativeVM{
-		root: root, cgroupParent: parent, cgroup: leaf,
-		processTimeout: time.Duration(opts.ProcessTimeout), //nolint:gosec // checked against MaxInt64 above
-		processes:      map[int]*NativeProcess{}, sessions: map[*NativeSession]struct{}{}, mounts: map[string]string{}, egress: egress,
-	}, nil
+	return machine, nil
 }
 
 func createNativeCgroup(base string, opts Options) (string, string, error) {
@@ -247,7 +298,7 @@ func (v *NativeVM) readNativeCPUQuota() (uint64, uint64, error) {
 	return quota, period, err
 }
 
-// Root 返回该 VM 私有的宿主根目录；仅用于受控挂载与测试。
+// Root 返回宿主进程访问客体根的路径，在 VM 存活期间有效。
 func (v *NativeVM) Root() string { return v.root }
 
 // Mount 把宿主授权目录 bind mount 到客体绝对路径。宿主符号链接在
@@ -261,26 +312,40 @@ func (v *NativeVM) Mount(host, guest string) error {
 	if err != nil {
 		return fmt.Errorf("resolve native mount source: %w", err)
 	}
-	info, err := os.Stat(resolvedHost)
-	if err != nil {
-		return fmt.Errorf("stat native mount source: %w", err)
-	}
-	if !info.IsDir() {
-		return fmt.Errorf("native mount source is not a directory: %w", errno.Invalid)
-	}
 	cleanGuest := path.Clean(guest)
-	if !path.IsAbs(cleanGuest) || cleanGuest == "/" {
+	if !path.IsAbs(cleanGuest) || cleanGuest == "/" || strings.Contains(cleanGuest, "=") {
 		return fmt.Errorf("native mount target must be an absolute non-root path: %w", errno.Invalid)
+	}
+	for _, reserved := range []string{"/dev", "/proc"} {
+		if cleanGuest == reserved || strings.HasPrefix(cleanGuest, reserved+"/") {
+			return fmt.Errorf("native mount target is reserved: %w", errno.Invalid)
+		}
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if v.closed {
 		return errno.Cancelled
 	}
-	if _, exists := v.mounts[cleanGuest]; exists {
-		return fmt.Errorf("native mount target already registered: %w", errno.AddressInUse)
+	for target := range v.mounts {
+		if target == cleanGuest || strings.HasPrefix(target, cleanGuest+"/") || strings.HasPrefix(cleanGuest, target+"/") {
+			return fmt.Errorf("native mount target overlaps %s: %w", target, errno.AddressInUse)
+		}
 	}
-	v.mounts[cleanGuest] = resolvedHost
+	fd, err := unix.Openat2(unix.AT_FDCWD, resolvedHost, &unix.OpenHow{
+		Flags: unix.O_PATH | unix.O_DIRECTORY | unix.O_CLOEXEC, Resolve: unix.RESOLVE_NO_SYMLINKS,
+	})
+	if err != nil {
+		return fmt.Errorf("open native mount source: %w", err)
+	}
+	var stat unix.Stat_t
+	if err := unix.Fstat(fd, &stat); err != nil {
+		_ = unix.Close(fd)
+		return fmt.Errorf("stat native mount source: %w", err)
+	}
+	v.mounts[cleanGuest] = nativeMount{
+		source: resolvedHost, file: os.NewFile(uintptr(fd), "native mount source"),
+		dev: stat.Dev, inode: stat.Ino,
+	}
 	return nil
 }
 
@@ -288,7 +353,11 @@ func (v *NativeVM) Mount(host, guest string) error {
 func (v *NativeVM) Mounts() map[string]string {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	return maps.Clone(v.mounts)
+	mounts := make(map[string]string, len(v.mounts))
+	for target, source := range v.mounts {
+		mounts[target] = source.source
+	}
+	return mounts
 }
 
 // Exec 在隔离 namespace 中启动客体程序，并在 init 完成 pivot_root、
@@ -300,6 +369,11 @@ func (v *NativeVM) Exec(ctx context.Context, spec NativeExecSpec) (*NativeProces
 	if spec.Program == "" || !strings.HasPrefix(spec.Program, "/") {
 		return nil, fmt.Errorf("native guest program must be absolute: %w", ErrNativeArchitecture)
 	}
+	for name, value := range spec.Env {
+		if name == "" || strings.ContainsAny(name, "=\x00") || strings.ContainsRune(value, '\x00') {
+			return nil, fmt.Errorf("invalid native environment entry %q: %w", name, errno.Invalid)
+		}
+	}
 	if spec.Dir == "" {
 		spec.Dir = "/"
 	}
@@ -308,7 +382,12 @@ func (v *NativeVM) Exec(ctx context.Context, spec NativeExecSpec) (*NativeProces
 		v.mu.Unlock()
 		return nil, errno.Cancelled
 	}
-	v.mu.Unlock()
+	locked := true
+	defer func() {
+		if locked {
+			v.mu.Unlock()
+		}
+	}()
 
 	stdin, closeStdin, err := nativeFileOrDefault(spec.Stdin, os.O_RDONLY)
 	if err != nil {
@@ -343,51 +422,34 @@ func (v *NativeVM) Exec(ctx context.Context, spec NativeExecSpec) (*NativeProces
 		closeNativeFiles(stdin, closeStdin, stdout, closeStdout, stderr, closeStderr)
 		return nil, fmt.Errorf("create native start gate: %w", err)
 	}
-	helper := filepath.Join(v.root, "usr/bin/assistant-init")
-	arguments := []string{
-		helper, "--rootfs", v.root, "--control-fd", "3", "--chdir", spec.Dir, "--gate-fd", "4",
+	arguments := []string{"assistant-init", "--rootfs", v.mountpoint, "--chdir", spec.Dir}
+	if spec.controllingTTY {
+		arguments = append(arguments, "--pty")
 	}
-	mounts := v.Mounts()
-	guestPaths := make([]string, 0, len(mounts))
-	for guest := range mounts {
-		guestPaths = append(guestPaths, guest)
+	for _, guest := range slices.Sorted(maps.Keys(v.mounts)) {
+		source := v.mounts[guest]
+		arguments = append(arguments, "--mount", fmt.Sprintf("%s=%d:%d:%s", guest, source.dev, source.inode, source.source))
 	}
-	slices.Sort(guestPaths)
-	for _, guest := range guestPaths {
-		arguments = append(arguments, "--mount", guest+"="+mounts[guest])
+	environment := maps.Clone(spec.Env)
+	if environment == nil {
+		environment = map[string]string{}
+	}
+	files := []*os.File{stdin, stdout, stderr, controlWriter, gateReader, v.rootMount, v.egressDir, v.helper}
+	if v.egress != nil {
+		arguments = append(arguments, "--egress")
+		maps.Copy(environment, v.egress.environment())
+	}
+	for _, value := range nativeEnvironment(environment) {
+		arguments = append(arguments, "--env", value)
 	}
 	arguments = append(arguments, "--", spec.Program)
 	arguments = append(arguments, spec.Args...)
-	environment := map[string]string{}
-	for name, value := range spec.Env {
-		environment[name] = value
-	}
-	if v.egress != nil {
-		for name, value := range v.egress.environment() {
-			environment[name] = value
-		}
-		environment["ASSISTANT_SANDBOX_EGRESS_PROXY"] = "1"
-	}
 	attributes := &os.ProcAttr{
-		Dir:   "/",
-		Env:   nativeEnvironment(environment),
-		Files: []*os.File{stdin, stdout, stderr, controlWriter, gateReader},
-		Sys: &syscall.SysProcAttr{
-			Cloneflags: syscall.CLONE_NEWUSER | syscall.CLONE_NEWNS |
-				syscall.CLONE_NEWPID | syscall.CLONE_NEWNET | syscall.CLONE_NEWIPC |
-				syscall.CLONE_NEWUTS | syscall.CLONE_NEWCGROUP,
-			UidMappings: []syscall.SysProcIDMap{
-				{ContainerID: 0, HostID: os.Getuid(), Size: 1},
-			},
-			GidMappings: []syscall.SysProcIDMap{
-				{ContainerID: 0, HostID: os.Getgid(), Size: 1},
-			},
-			GidMappingsEnableSetgroups: false,
-			Pdeathsig:                  syscall.SIGKILL,
-			Setsid:                     true,
-		},
+		Dir: "/", Env: []string{"GOMAXPROCS=1"}, Files: files,
+		Sys: nativeProcessAttributes(nativeNamespaces),
 	}
-	process, err := os.StartProcess(helper, arguments, attributes)
+	process, err := os.StartProcess(nativeInitPath, arguments, attributes)
+
 	_ = controlWriter.Close()
 	_ = gateReader.Close()
 	closeNativeFiles(stdin, closeStdin, stdout, closeStdout, stderr, closeStderr)
@@ -405,47 +467,51 @@ func (v *NativeVM) Exec(ctx context.Context, spec NativeExecSpec) (*NativeProces
 	if handle.timeout > 0 {
 		handle.timer = time.AfterFunc(handle.timeout, func() { _ = handle.Cancel() })
 	}
+	v.processes[process.Pid] = handle
 	go handle.wait()
-	if err := os.WriteFile(filepath.Join(v.cgroup, "cgroup.procs"), []byte(strconv.Itoa(process.Pid)), 0o600); err != nil { //nolint:gosec // cgroup is the per-VM control directory
-		_ = gateWriter.Close()
-		_ = handle.process.Kill()
-		select {
-		case <-handle.done:
-		case <-time.After(5 * time.Second):
-		}
-		return nil, fmt.Errorf("admit native guest to cgroup: %w", err)
+	// Keep Close from deleting the leaf while the process is being admitted.
+	admitErr := admitNativeProcess(v.cgroup, process.Pid, gateWriter)
+	v.mu.Unlock()
+	locked = false
+	if admitErr != nil {
+		_ = controlReader.Close()
+		abortNativeProcess(handle)
+		return nil, admitErr
 	}
-	if _, err := gateWriter.Write([]byte{1}); err != nil {
-		_ = gateWriter.Close()
-		_ = handle.process.Kill()
-		select {
-		case <-handle.done:
-		case <-time.After(5 * time.Second):
-		}
-		return nil, fmt.Errorf("release native start gate: %w", err)
-	}
-	_ = gateWriter.Close()
-	if err := awaitNativeReady(ctx, controlReader, handle); err != nil {
-		_ = handle.process.Kill()
-		select {
-		case <-handle.done:
-		case <-time.After(5 * time.Second):
-		}
+	if err := awaitNativeReady(ctx, controlReader); err != nil {
+		abortNativeProcess(handle)
 		return nil, err
 	}
 	v.mu.Lock()
+	defer v.mu.Unlock()
 	if v.closed {
-		v.mu.Unlock()
-		_ = handle.process.Kill()
-		select {
-		case <-handle.done:
-		case <-time.After(5 * time.Second):
-		}
 		return nil, errno.Cancelled
 	}
-	v.processes[process.Pid] = handle
-	v.mu.Unlock()
 	return handle, nil
+}
+
+func admitNativeProcess(cgroup string, pid int, gate *os.File) error {
+	if gate != nil {
+		defer func() { _ = gate.Close() }()
+	}
+	if err := os.WriteFile(filepath.Join(cgroup, "cgroup.procs"), []byte(strconv.Itoa(pid)), 0o600); err != nil { //nolint:gosec // cgroup is the per-VM control directory
+		return fmt.Errorf("admit native guest to cgroup: %w", err)
+	}
+	if gate == nil {
+		return nil
+	}
+	if _, err := gate.Write([]byte{1}); err != nil {
+		return fmt.Errorf("release native start gate: %w", err)
+	}
+	return nil
+}
+
+func abortNativeProcess(handle *NativeProcess) {
+	_ = handle.Cancel()
+	select {
+	case <-handle.done:
+	case <-time.After(5 * time.Second):
+	}
 }
 
 // Run 启动并等待一个短生命周期客体程序。
@@ -487,12 +553,14 @@ func (p *NativeProcess) wait() {
 		}
 	}
 	p.err = err
-	close(p.done)
 	if p.vm != nil {
 		p.vm.mu.Lock()
-		delete(p.vm.processes, p.process.Pid)
+		if p.vm.processes[p.process.Pid] == p {
+			delete(p.vm.processes, p.process.Pid)
+		}
 		p.vm.mu.Unlock()
 	}
+	close(p.done)
 }
 
 // Wait 等待进程结束；取消等待不会终止进程。
@@ -541,12 +609,12 @@ func (v *NativeVM) Close(ctx context.Context) error {
 	for _, process := range processes {
 		_ = process.process.Kill()
 	}
-	deadline := time.NewTimer(5 * time.Second)
-	defer deadline.Stop()
+	deadline, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
 	for _, process := range processes {
 		select {
 		case <-process.done:
-		case <-deadline.C:
+		case <-deadline.Done():
 		}
 	}
 	sessionCtx, cancelSessions := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
@@ -571,7 +639,22 @@ func (v *NativeVM) cleanup() error {
 	if v.cgroupParent != "" {
 		cleanupErr = errors.Join(cleanupErr, os.Remove(v.cgroupParent))
 	}
-	return errors.Join(cleanupErr, os.RemoveAll(v.root))
+	if v.egressDir != nil {
+		cleanupErr = errors.Join(cleanupErr, v.egressDir.Close())
+	}
+	if v.files != nil {
+		cleanupErr = errors.Join(cleanupErr, v.files.Close())
+	}
+	if v.rootMount != nil {
+		cleanupErr = errors.Join(cleanupErr, v.rootMount.Close())
+	}
+	if v.helper != nil {
+		cleanupErr = errors.Join(cleanupErr, v.helper.Close())
+	}
+	for _, mount := range v.mounts {
+		cleanupErr = errors.Join(cleanupErr, mount.file.Close())
+	}
+	return errors.Join(cleanupErr, os.RemoveAll(v.scratch))
 }
 
 func nativeFileOrDefault(file *os.File, mode int) (*os.File, bool, error) {
@@ -598,19 +681,20 @@ func closeNativeFiles(stdin *os.File, closeStdin bool, stdout *os.File, closeStd
 }
 
 func nativeEnvironment(explicit map[string]string) []string {
-	environment := []string{
-		"PATH=/usr/local/bin:/usr/bin:/bin",
-		"HOME=/root",
-		"LANG=C.UTF-8",
+	values := map[string]string{
+		"PATH": "/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin",
+		"HOME": "/root",
+		"LANG": "C.UTF-8",
 	}
-	for name, value := range explicit {
-		environment = append(environment, name+"="+value)
+	maps.Copy(values, explicit)
+	environment := make([]string, 0, len(values))
+	for _, name := range slices.Sorted(maps.Keys(values)) {
+		environment = append(environment, name+"="+values[name])
 	}
-	slices.Sort(environment)
 	return environment
 }
 
-func awaitNativeReady(ctx context.Context, control *os.File, process *NativeProcess) error {
+func awaitNativeReady(ctx context.Context, control *os.File) error {
 	defer func() { _ = control.Close() }()
 	type ready struct {
 		line string

@@ -33,6 +33,7 @@ file assistant-sandbox-darwin-amd64 | grep -E 'Mach-O 64-bit.*x86_64'
 file assistant-sandbox-darwin-arm64 | grep -E 'Mach-O 64-bit.*arm64'
 file assistant-sandbox-windows-amd64.exe | grep -E 'PE32\+.*x86-64'
 
+chmod a+x assistant-sandbox-linux-amd64
 actual=$(PATH=/nonexistent ./assistant-sandbox-linux-amd64 --version)
 test "$actual" = "assistant-sandbox $version"
 echo "release download verification passed: $version"

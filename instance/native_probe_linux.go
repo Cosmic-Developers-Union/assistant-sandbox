@@ -1,172 +1,179 @@
-//go:build linux
+//go:build linux && amd64
 
 package instance
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strconv"
+	"slices"
 	"strings"
-	"syscall"
+	"time"
 )
 
 func probeNativeBackend(ctx context.Context) (BackendCapabilities, error) {
 	capabilities := BackendCapabilities{GOOS: runtime.GOOS, GOARCH: runtime.GOARCH}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
 	if err := ctx.Err(); err != nil {
 		return capabilities, err
 	}
-	if !capabilities.availableArchitecture() {
-		return capabilities, ErrNativeArchitecture
+	locations, err := visibleNativeCgroups()
+	if err != nil {
+		return capabilities, err
 	}
+	capabilities.CgroupV2 = true
 
-	probeRoot, err := os.MkdirTemp("", "assistant-namespace-probe-")
+	scratch, err := os.MkdirTemp("", "assistant-namespace-probe-")
 	if err != nil {
 		return capabilities, fmt.Errorf("create namespace probe directory: %w", err)
 	}
-	defer func() { _ = os.Remove(probeRoot) }()
-	attributes := &os.ProcAttr{
-		Dir:   "/",
-		Env:   []string{"PATH=/usr/bin:/bin"},
-		Files: []*os.File{},
-		Sys: &syscall.SysProcAttr{
-			Cloneflags: syscall.CLONE_NEWUSER | syscall.CLONE_NEWNS |
-				syscall.CLONE_NEWPID | syscall.CLONE_NEWNET | syscall.CLONE_NEWIPC |
-				syscall.CLONE_NEWUTS | syscall.CLONE_NEWCGROUP,
-			UidMappings: []syscall.SysProcIDMap{
-				{ContainerID: 0, HostID: os.Getuid(), Size: 1},
-			},
-			GidMappings: []syscall.SysProcIDMap{
-				{ContainerID: 0, HostID: os.Getgid(), Size: 1},
-			},
-			GidMappingsEnableSetgroups: false,
-			Pdeathsig:                  syscall.SIGKILL,
-		},
-	}
-	probeScript := `if awk '$5 == "/" && /shared:/ { found=1 } END { exit !found }' /proc/self/mountinfo; then
-  mount --make-rprivate / || exit 1
-fi
-mount --bind "$1" "$1"`
-	process, err := os.StartProcess("/bin/sh", []string{"sh", "-c", probeScript, "sh", probeRoot}, attributes)
+	defer func() { _ = os.RemoveAll(scratch) }()
+	mountpoint, err := nativeMountpoint(scratch)
 	if err != nil {
-		return capabilities, fmt.Errorf("create namespace probe: %w", err)
+		return capabilities, err
 	}
-	state, err := process.Wait()
+	helper, err := createNativeInit()
 	if err != nil {
-		return capabilities, fmt.Errorf("wait for namespace probe: %w", err)
+		return capabilities, err
 	}
-	if !state.Success() {
-		return capabilities, fmt.Errorf("namespace probe exited with %v", state)
+	defer func() { _ = helper.Close() }()
+	cmd := nativeInitCommand(ctx, helper, nativeNamespaces, "probe", mountpoint)
+	if data, err := cmd.CombinedOutput(); err != nil {
+		if output := strings.TrimSpace(string(data)); output != "" {
+			return capabilities, fmt.Errorf("probe native namespaces, mounts and seccomp: %w (%s)", err, output)
+		}
+		return capabilities, fmt.Errorf("start rootless namespace probe: %w", err)
 	}
 	capabilities.Namespaces = true
+	capabilities.Seccomp = true
 
-	capabilities.Seccomp, err = seccompAvailable()
-	if err != nil {
+	if _, err := findDelegatedCgroup(ctx, locations); err != nil {
 		return capabilities, err
 	}
-	capabilities.CgroupV2, capabilities.CgroupDelegated, err = delegatedCgroupAvailable(ctx)
-	if err != nil {
-		return capabilities, err
-	}
-	if !capabilities.available() {
-		return capabilities, fmt.Errorf("%w: %+v", ErrNativeCapability, capabilities)
-	}
-	return capabilities, ctx.Err()
-}
-
-func (c BackendCapabilities) availableArchitecture() bool {
-	return c.GOOS == "linux" && c.GOARCH == "amd64"
-}
-
-func seccompAvailable() (bool, error) {
-	status, err := os.ReadFile("/proc/self/status")
-	if err != nil {
-		return false, fmt.Errorf("read seccomp status: %w", err)
-	}
-	for line := range strings.SplitSeq(string(status), "\n") {
-		key, value, ok := strings.Cut(line, ":")
-		if !ok || strings.TrimSpace(key) != "Seccomp" {
-			continue
-		}
-		mode, err := strconv.Atoi(strings.TrimSpace(value))
-		if err != nil {
-			return false, fmt.Errorf("parse seccomp mode: %w", err)
-		}
-		return mode >= 0 && mode <= 2, nil
-	}
-	return false, fmt.Errorf("seccomp status missing")
-}
-
-func delegatedCgroupAvailable(ctx context.Context) (bool, bool, error) {
-	_, err := delegatedCgroupDirectory(ctx)
-	return err == nil, err == nil, err
+	capabilities.CgroupDelegated = true
+	return capabilities, nil
 }
 
 func delegatedCgroupDirectory(ctx context.Context) (string, error) {
+	locations, err := visibleNativeCgroups()
+	if err != nil {
+		return "", err
+	}
+	return findDelegatedCgroup(ctx, locations)
+}
+
+type nativeCgroupLocation struct {
+	current    string
+	mountpoint string
+}
+
+func visibleNativeCgroups() ([]nativeCgroupLocation, error) {
 	data, err := os.ReadFile("/proc/self/cgroup")
 	if err != nil {
-		return "", fmt.Errorf("read current cgroup: %w", err)
+		return nil, fmt.Errorf("read current cgroup: %w", err)
 	}
-	var relative string
-	for line := range strings.SplitSeq(string(data), "\n") {
+	mountinfo, err := os.ReadFile("/proc/self/mountinfo")
+	if err != nil {
+		return nil, fmt.Errorf("read cgroup mounts: %w", err)
+	}
+	return nativeCgroupLocations(string(data), string(mountinfo))
+}
+
+var mountinfoPath = strings.NewReplacer(`\040`, " ", `\011`, "\t", `\012`, "\n", `\134`, `\`)
+
+func nativeCgroupLocations(cgroup, mountinfo string) ([]nativeCgroupLocation, error) {
+	var current string
+	for line := range strings.SplitSeq(cgroup, "\n") {
 		kind, path, ok := strings.Cut(line, "::")
-		if ok && kind == "0" {
-			relative = strings.TrimPrefix(path, "/")
+		if ok && kind == "0" && filepath.IsAbs(path) && filepath.Clean(path) == path {
+			current = path
 			break
 		}
 	}
-	if relative == "" {
-		return "", fmt.Errorf("cgroup v2 path missing")
+	if current == "" {
+		return nil, errors.New("current cgroup v2 path is unavailable")
 	}
-	current := filepath.Join("/sys/fs/cgroup", filepath.Clean(relative))
-	var lastErr error
-	for current != "/sys/fs/cgroup" {
-		if err := ctx.Err(); err != nil {
-			return "", err
-		}
-		probe, err := os.MkdirTemp(current, ".assistant-sandbox-probe-")
-		if err != nil {
-			lastErr = err
-			parent := filepath.Dir(current)
-			if parent == current {
-				break
-			}
-			current = parent
+
+	var locations []nativeCgroupLocation
+	var readOnlyMount string
+	for line := range strings.SplitSeq(mountinfo, "\n") {
+		mount, filesystem, ok := strings.Cut(line, " - ")
+		if !ok || !strings.HasPrefix(filesystem, "cgroup2 ") {
 			continue
 		}
-		controllers, readErr := os.ReadFile(filepath.Join(probe, "cgroup.controllers")) //nolint:gosec // probe is created by MkdirTemp under cgroupfs
-		available := map[string]bool{}
-		for _, controller := range strings.Fields(string(controllers)) {
-			available[controller] = true
+		fields := strings.Fields(mount)
+		if len(fields) < 6 {
+			continue
 		}
-		if readErr == nil && available["cpu"] && available["memory"] && available["pids"] {
-			leaf := filepath.Join(probe, "vm")
-			if err := os.Mkdir(leaf, 0o750); err == nil {
-				if err := os.WriteFile(filepath.Join(probe, "cgroup.subtree_control"), []byte("+cpu +memory +pids"), 0o600); err == nil { //nolint:gosec // probe is created by MkdirTemp under cgroupfs
-					if err := os.WriteFile(filepath.Join(leaf, "memory.max"), []byte("64M"), 0o600); err == nil { //nolint:gosec // leaf is the probe child
-						_ = os.WriteFile(filepath.Join(leaf, "cpu.max"), []byte("50000 100000"), 0o600)
-						_ = os.WriteFile(filepath.Join(leaf, "pids.max"), []byte("8"), 0o600)
-						_ = os.Remove(leaf)
-						_ = os.Remove(probe)
-						return current, nil
-					}
-				}
-				_ = os.Remove(leaf)
+		root := mountinfoPath.Replace(fields[3])
+		mountpoint := mountinfoPath.Replace(fields[4])
+		if !filepath.IsAbs(root) || filepath.Clean(root) != root || !filepath.IsAbs(mountpoint) || filepath.Clean(mountpoint) != mountpoint {
+			continue
+		}
+		relative, err := filepath.Rel(root, current)
+		if err != nil || relative == ".." || strings.HasPrefix(relative, "../") {
+			continue
+		}
+		if !slices.Contains(strings.Split(fields[5], ","), "rw") {
+			readOnlyMount = mountpoint
+			continue
+		}
+		locations = append(locations, nativeCgroupLocation{filepath.Join(mountpoint, relative), mountpoint})
+	}
+	if len(locations) != 0 {
+		return locations, nil
+	}
+	if readOnlyMount != "" {
+		return nil, fmt.Errorf("cgroup v2 mount %s is read-only", readOnlyMount)
+	}
+	return nil, errors.New("no visible cgroup v2 mount covers the current cgroup")
+}
+
+func findDelegatedCgroup(ctx context.Context, locations []nativeCgroupLocation) (string, error) {
+	var lastErr error
+	for _, location := range locations {
+		for current := location.current; ; current = filepath.Dir(current) {
+			if err := ctx.Err(); err != nil {
+				return "", err
+			}
+			if err := probeCgroup(ctx, current); err == nil {
+				return current, nil
+			} else {
+				lastErr = err
+			}
+			if current == location.mountpoint {
+				break
 			}
 		}
-		_ = os.Remove(probe)
-		if readErr != nil {
-			lastErr = readErr
-		} else {
-			lastErr = fmt.Errorf("cgroup %s cannot enable cpu/memory/pids for a child", current)
-		}
-		parent := filepath.Dir(current)
-		if parent == current {
-			break
-		}
-		current = parent
 	}
 	return "", fmt.Errorf("no writable delegated cgroup: %w", lastErr)
+}
+
+func probeCgroup(ctx context.Context, base string) (err error) {
+	parent, leaf, err := createNativeCgroup(base, Options{MemoryBytes: 64 << 20, CPUs: 1, MaxProcesses: 8})
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, os.Remove(leaf), os.Remove(parent)) }()
+	// The child remains alive until the probe closes its input, keeping
+	// migration independent of scheduler timing and leaving the caller put.
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = reader.Close() }()
+	defer func() { _ = writer.Close() }()
+	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", "read -r token || exit 0")
+	cmd.Stdin = reader
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("start native cgroup probe child: %w", err)
+	}
+	admitErr := admitNativeProcess(leaf, cmd.Process.Pid, nil)
+	_ = writer.Close()
+	return errors.Join(admitErr, cmd.Wait())
 }

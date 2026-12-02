@@ -8,15 +8,16 @@ export GOMEMLIMIT=768MiB
 
 mkdir -p native-evidence
 
-go test ./instance -run '^TestNative' -count=1 -timeout 15m
-go test ./cmd/assistant-sandbox \
-  -run '^TestCLI(NativeBackendIdentity|AutoBackendIdentity|ExplicitRISCVBackend|RejectsUnknownBackend)$' \
-  -count=1 -timeout 10m
+go test ./guest/hostroot/... ./instance -run '^Test(Native|EmbeddedArchive|CorruptArchive)' -count=1 -timeout 15m
+go test ./cmd/assistant-sandbox -count=1 -timeout 10m
 
 make build VERSION=native-ci
 python3 testdata/release/pty-node-check.py ./assistant-sandbox \
   native-evidence/native-x11.pty.log \
   --expect-backend linux/amd64 --expect-arch x64
+python3 testdata/release/pty-node-check.py ./assistant-sandbox \
+  native-evidence/riscv-interrupt.pty.log --backend riscv64 \
+  --expect-backend riscv64 --expect-arch riscv64 --interrupt-only
 
 python3 -m unittest discover -s testdata/release -p 'test_perf_samples.py' -v
 set +e
@@ -48,6 +49,7 @@ sh testdata/release/build-release.sh native-evidence/dist native-ci
 mkdir -p native-evidence/download
 cp native-evidence/dist/assistant-sandbox-* native-evidence/dist/SBOM.txt \
   native-evidence/dist/SHA256SUMS native-evidence/download/
+chmod 0644 native-evidence/download/assistant-sandbox-linux-amd64
 sh testdata/release/verify-download.sh native-evidence/download native-ci
 PATH=/nonexistent /usr/local/bin/python3 testdata/release/pty-node-check.py \
   native-evidence/download/assistant-sandbox-linux-amd64 \

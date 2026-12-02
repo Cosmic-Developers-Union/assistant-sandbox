@@ -1,7 +1,6 @@
 package common
 
 import (
-	"context"
 	"encoding/binary"
 	"testing"
 
@@ -11,7 +10,7 @@ import (
 func binaryLittleEndian(raw []byte) uint64 { return binary.LittleEndian.Uint64(raw) }
 
 func TestSignalFrameRoundTrip(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	space := newFakeMemory()
 	machine := cpu.Machine{
 		PC:        0x10108,
@@ -71,5 +70,24 @@ func TestSignalFrameRoundTrip(t *testing.T) {
 	}
 	if sp := binaryLittleEndian(raw[0:8]); sp != 0x60000 {
 		t.Fatalf("uc_stack.sp=%#x", sp)
+	}
+
+	// A libc signal handler edits these offsets using its own RV64
+	// ucontext_t layout. Check them independently of the encoder constants.
+	var slot [8]byte
+	if err := space.Read(ctx, ucontext+176, slot[:]); err != nil {
+		t.Fatal(err)
+	}
+	if pc := binary.LittleEndian.Uint64(slot[:]); pc != machine.PC {
+		t.Fatalf("libc uc_mcontext PC=%#x, want %#x", pc, machine.PC)
+	}
+	const resumePC = 0x10808
+	binary.LittleEndian.PutUint64(slot[:], resumePC)
+	if err := space.Write(ctx, ucontext+176, slot[:]); err != nil {
+		t.Fatal(err)
+	}
+	resume, err := DecodeSignalFrame(ctx, space, base)
+	if err != nil || resume.Machine.PC != resumePC {
+		t.Fatalf("restored libc PC=%#x, want %#x: %v", resume.Machine.PC, resumePC, err)
 	}
 }

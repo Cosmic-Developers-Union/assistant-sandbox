@@ -206,7 +206,7 @@ func extract(
 			// 大文件直接流入客体文件系统，避免 io.ReadAll 的整文件
 			// 临时切片与 zstd 窗口叠加导致低内存 runner OOM。
 			if err := writeFileFrom(ctx, system, target,
-				io.LimitReader(files, header.Size), mode); err != nil {
+				io.LimitReader(files, header.Size), header.Size, mode); err != nil {
 				return err
 			}
 		case tar.TypeSymlink:
@@ -244,10 +244,10 @@ func mkdirAll(ctx context.Context, system vmfs.System, name string) error {
 }
 
 func writeFile(ctx context.Context, system vmfs.System, name string, data []byte, mode stdfs.FileMode) error {
-	return writeFileFrom(ctx, system, name, bytes.NewReader(data), mode)
+	return writeFileFrom(ctx, system, name, bytes.NewReader(data), int64(len(data)), mode)
 }
 
-func writeFileFrom(ctx context.Context, system vmfs.System, name string, source io.Reader, mode stdfs.FileMode) error {
+func writeFileFrom(ctx context.Context, system vmfs.System, name string, source io.Reader, size int64, mode stdfs.FileMode) error {
 	if err := mkdirAll(ctx, system, path.Dir(name)); err != nil {
 		return err
 	}
@@ -255,8 +255,20 @@ func writeFileFrom(ctx context.Context, system vmfs.System, name string, source 
 	if err != nil {
 		return fmt.Errorf("写入 %s: %w", name, err)
 	}
-	if _, err := io.Copy(file, source); err != nil {
+	// Size is known from the embedded asset. Allocate the destination once
+	// so copying a large ELF in chunks does not grow and copy memfs repeatedly.
+	if truncater, ok := file.(interface{ Truncate(int64) error }); ok && size > 0 {
+		if err := truncater.Truncate(size); err != nil && !errors.Is(err, errno.NotSupported) {
+			_ = file.Close()
+			return fmt.Errorf("分配 %s: %w", name, err)
+		}
+	}
+	written, err := io.Copy(file, source)
+	if err != nil || written != size {
 		_ = file.Close()
+		if err == nil {
+			err = io.ErrUnexpectedEOF
+		}
 		return fmt.Errorf("写入 %s: %w", name, err)
 	}
 	if err := file.Close(); err != nil {

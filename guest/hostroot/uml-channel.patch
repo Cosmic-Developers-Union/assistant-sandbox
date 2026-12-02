@@ -1,0 +1,235 @@
+--- a/arch/um/drivers/Makefile
++++ b/arch/um/drivers/Makefile
+@@ -47,7 +47,7 @@
+ obj-$(CONFIG_UML_NET) += net.o 
+ obj-$(CONFIG_MCONSOLE) += mconsole.o
+ obj-$(CONFIG_MMAPPER) += mmapper_kern.o 
+-obj-$(CONFIG_BLK_DEV_UBD) += ubd.o 
++obj-$(CONFIG_BLK_DEV_UBD) += ubd.o assistant_channel.o
+ obj-$(CONFIG_UML_SOUND) += hostaudio.o
+ obj-$(CONFIG_NULL_CHAN) += null.o 
+ obj-$(CONFIG_PORT_CHAN) += port.o
+--- a/arch/um/drivers/ubd.h
++++ b/arch/um/drivers/ubd.h
+@@ -24,6 +24,9 @@
+ extern int ubd_fd_io(int fd, enum ubd_fd_operation op,
+ 		     unsigned long long offset, unsigned int length, char *buffer);
+ 
++extern unsigned int assistant_host_poll(int fd);
++extern int assistant_host_send(int fd, const void *buf, unsigned int length);
++
+ #define UBD_REQ_BUFFER_SIZE 64
+ 
+ #endif
+--- a/arch/um/drivers/ubd_user.c
++++ b/arch/um/drivers/ubd_user.c
+@@ -124,3 +124,23 @@
+ 		return transfer(fd, buffer, length, 0);
+ 	return 0;
+ }
++
++unsigned int assistant_host_poll(int fd)
++{
++	struct pollfd p = { .fd = fd, .events = POLLIN | POLLOUT };
++
++	int result;
++
++	CATCH_EINTR(result = poll(&p, 1, 0));
++	if (result < 0)
++		return POLLERR;
++	return p.revents;
++}
++
++int assistant_host_send(int fd, const void *buf, unsigned int length)
++{
++	int n;
++
++	CATCH_EINTR(n = send(fd, buf, length, MSG_NOSIGNAL));
++	return n < 0 ? -errno : n;
++}
+--- /dev/null
++++ b/arch/um/drivers/assistant_channel.c
+@@ -0,0 +1,183 @@
++// SPDX-License-Identifier: GPL-2.0-only
++#include <linux/fs.h>
++#include <linux/init.h>
++#include <linux/interrupt.h>
++#include <linux/miscdevice.h>
++#include <linux/poll.h>
++#include <linux/slab.h>
++#include <linux/uio.h>
++#include <irq_kern.h>
++#include <os.h>
++#include "ubd.h"
++
++struct assistant_channel {
++	struct miscdevice device;
++	wait_queue_head_t wait;
++	int fd;
++};
++
++static struct assistant_channel *channel_of(struct file *file)
++{
++	return container_of(file->private_data, struct assistant_channel, device);
++}
++
++static irqreturn_t channel_event(int irq, void *data)
++{
++	struct assistant_channel *channel = data;
++
++	wake_up_interruptible(&channel->wait);
++	return IRQ_HANDLED;
++}
++
++static __poll_t channel_poll(struct file *file, poll_table *table)
++{
++	struct assistant_channel *channel = channel_of(file);
++
++	poll_wait(file, &channel->wait, table);
++	return assistant_host_poll(channel->fd);
++}
++
++static int channel_wait(struct file *file, struct assistant_channel *channel,
++			__poll_t events)
++{
++	const __poll_t ready = events | EPOLLHUP | EPOLLERR;
++
++	if (file->f_flags & O_NONBLOCK)
++		return assistant_host_poll(channel->fd) & ready ? 0 : -EAGAIN;
++	return wait_event_interruptible(channel->wait,
++				assistant_host_poll(channel->fd) & ready);
++}
++
++static ssize_t channel_read(struct kiocb *iocb, struct iov_iter *destination)
++{
++	struct file *file = iocb->ki_filp;
++	struct assistant_channel *channel = channel_of(file);
++	size_t length = min_t(size_t, iov_iter_count(destination), PAGE_SIZE);
++	char *buffer;
++	int n;
++
++	if (!length)
++		return 0;
++	buffer = kmalloc(length, GFP_KERNEL);
++	if (!buffer)
++		return -ENOMEM;
++	do {
++		n = channel_wait(file, channel, EPOLLIN);
++		if (n)
++			break;
++		do {
++			n = os_read_file(channel->fd, buffer, length);
++		} while (n == -EINTR);
++	} while (n == -EAGAIN && !(file->f_flags & O_NONBLOCK));
++	if (n > 0) {
++		n = copy_to_iter(buffer, n, destination);
++		if (!n)
++			n = -EFAULT;
++	}
++	kfree(buffer);
++	return n;
++}
++
++static ssize_t channel_write(struct kiocb *iocb, struct iov_iter *source)
++{
++	struct file *file = iocb->ki_filp;
++	struct assistant_channel *channel = channel_of(file);
++	size_t length = min_t(size_t, iov_iter_count(source), PAGE_SIZE);
++	char *buffer;
++	int n;
++
++	if (!length)
++		return 0;
++	buffer = kmalloc(length, GFP_KERNEL);
++	if (!buffer)
++		return -ENOMEM;
++	length = copy_from_iter(buffer, length, source);
++	if (!length) {
++		n = -EFAULT;
++		goto out;
++	}
++	do {
++		n = channel_wait(file, channel, EPOLLOUT);
++		if (n)
++			break;
++		n = assistant_host_send(channel->fd, buffer, length);
++	} while (n == -EAGAIN && !(file->f_flags & O_NONBLOCK));
++	iov_iter_revert(source, length - max(n, 0));
++out:
++	kfree(buffer);
++	return n;
++}
++
++static const struct file_operations channel_ops = {
++	.open = stream_open,
++	.read_iter = channel_read,
++	.write_iter = channel_write,
++	.poll = channel_poll,
++	.llseek = noop_llseek,
++};
++
++#define ASSISTANT_CHANNEL(name_string)					\
++	{ .device = { .minor = MISC_DYNAMIC_MINOR, .mode = 0600,		\
++		      .name = name_string, .fops = &channel_ops }, .fd = -1 }
++
++static struct assistant_channel archive = ASSISTANT_CHANNEL("assistant-archive");
++static struct assistant_channel share = ASSISTANT_CHANNEL("assistant-share");
++static struct assistant_channel input = ASSISTANT_CHANNEL("assistant-input");
++
++static int __init archive_fd(char *parameter)
++{
++	return kstrtoint(parameter, 10, &archive.fd) == 0;
++}
++__setup("assistant_archive=", archive_fd);
++
++static int __init share_fd(char *parameter)
++{
++	return kstrtoint(parameter, 10, &share.fd) == 0;
++}
++__setup("assistant_share=", share_fd);
++
++static int __init input_fd(char *parameter)
++{
++	return kstrtoint(parameter, 10, &input.fd) == 0;
++}
++__setup("assistant_input=", input_fd);
++
++static int __init channel_register(struct assistant_channel *channel)
++{
++	int read_irq, write_irq, err;
++
++	if (channel->fd < 3 || channel->fd > 64)
++		return 0;
++	err = os_set_fd_block(channel->fd, 0);
++	if (err)
++		return err;
++	init_waitqueue_head(&channel->wait);
++	read_irq = um_request_irq(UM_IRQ_ALLOC, channel->fd, IRQ_READ,
++				  channel_event, 0, channel->device.name, channel);
++	if (read_irq < 0)
++		return read_irq;
++	write_irq = um_request_irq(UM_IRQ_ALLOC, channel->fd, IRQ_WRITE,
++				   channel_event, 0, channel->device.name, channel);
++	if (write_irq < 0) {
++		err = write_irq;
++		goto free_read;
++	}
++	err = misc_register(&channel->device);
++	if (!err)
++		return 0;
++	um_free_irq(write_irq, channel);
++free_read:
++	um_free_irq(read_irq, channel);
++	return err;
++}
++
++static int __init assistant_channels_init(void)
++{
++	int err = channel_register(&archive);
++
++	if (err)
++		return err;
++	err = channel_register(&share);
++	return err ? err : channel_register(&input);
++}
++device_initcall(assistant_channels_init);

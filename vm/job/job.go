@@ -11,7 +11,7 @@ import (
 func Members(t *proc.Table, pgid proc.PID) []proc.PID {
 	var out []proc.PID
 	for _, p := range t.List() {
-		if p.PGID == pgid {
+		if p.PGID == pgid && p.ID == p.TGID {
 			out = append(out, p.ID)
 		}
 	}

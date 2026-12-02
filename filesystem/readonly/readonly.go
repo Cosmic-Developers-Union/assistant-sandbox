@@ -10,6 +10,8 @@ import (
 
 type FS struct{ base vmfs.System }
 
+func (f *FS) ReadOnly() bool { return true }
+
 func New(base vmfs.System) (*FS, error) {
 	if base == nil {
 		return nil, errno.Invalid

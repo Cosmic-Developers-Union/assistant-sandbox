@@ -41,11 +41,10 @@ func (f *FS) space() vmfs.Space {
 
 	used := f.usedBytes()
 	space.Bytes = vmfs.Quota{Used: uint64(used)}
-	if f.maxTotalBytes > 0 {
-
+	if f.st.maxTotalBytes > 0 {
 		space.Bytes.Declared = true
-		space.Bytes.Total = uint64(f.maxTotalBytes)
-		space.Bytes.Free = uint64(max(f.maxTotalBytes-used, 0))
+		space.Bytes.Total = uint64(f.st.maxTotalBytes)
+		space.Bytes.Free = uint64(max(f.st.maxTotalBytes-used, 0))
 	}
 	return space
 }
@@ -53,7 +52,7 @@ func (f *FS) space() vmfs.Space {
 func (f *FS) usedBytes() int64 {
 	var total int64
 	for node := range f.st.live {
-		total += int64(len(node.data))
+		total += node.size()
 	}
 	return total
 }

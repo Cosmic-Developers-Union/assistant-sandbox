@@ -7,6 +7,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	stdfs "io/fs"
+	"slices"
+	"strings"
 
 	"github.com/Cosmic-Developers-Union/assistant-sandbox/vm/errno"
 	vmfs "github.com/Cosmic-Developers-Union/assistant-sandbox/vm/fs"
@@ -27,6 +29,9 @@ type nodeRecord struct {
 	Data   []byte `json:"data,omitempty"`
 	Target string `json:"target,omitempty"`
 	Digest string `json:"digest,omitempty"`
+	Inode  uint64 `json:"inode,omitempty"`
+	UID    uint32 `json:"uid,omitempty"`
+	GID    uint32 `json:"gid,omitempty"`
 }
 
 type snapshotPayload struct {
@@ -108,9 +113,14 @@ func collectRecords(ctx context.Context, node *inode, path string, out *[]nodeRe
 	record := nodeRecord{
 		Path:  path,
 		Kind:  name,
-		Mode:  uint32(node.mode.Perm()),
+		Mode:  uint32(node.mode & (stdfs.ModePerm | stdfs.ModeSetuid | stdfs.ModeSetgid | stdfs.ModeSticky)),
 		Atime: node.atime,
 		Mtime: node.mtime,
+		UID:   node.uid,
+		GID:   node.gid,
+	}
+	if node.kind != kindDir && node.nlink > 1 {
+		record.Inode = node.id
 	}
 	switch node.kind {
 	case kindSymlink:
@@ -135,11 +145,7 @@ func joinPath(parent, name string) string {
 }
 
 func sortRecords(records []nodeRecord) {
-	for index := 1; index < len(records); index++ {
-		for position := index; position > 0 && records[position].Path < records[position-1].Path; position-- {
-			records[position], records[position-1] = records[position-1], records[position]
-		}
-	}
+	slices.SortFunc(records, func(left, right nodeRecord) int { return strings.Compare(left.Path, right.Path) })
 }
 
 func payloadDigest(records []nodeRecord) (string, error) {
@@ -208,6 +214,7 @@ func rebuildTree(ctx context.Context, records []nodeRecord) (*inode, error) {
 	root.name = ""
 	root.parent = nil
 	byPath["/"] = root
+	aliases := make(map[uint64]*inode)
 	for _, record := range records[1:] {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -220,12 +227,26 @@ func rebuildTree(ctx context.Context, records []nodeRecord) (*inode, error) {
 			return nil, errno.Wrap(errno.Invalid, "快照路径非法 "+record.Path)
 		}
 		parent, ok := byPath[parentPath]
-		if !ok {
+		if !ok || parent.kind != kindDir {
 			return nil, errno.Wrap(errno.Invalid, "快照缺少父目录 "+parentPath)
 		}
 		node, err := nodeFromRecord(record)
 		if err != nil {
 			return nil, err
+		}
+		if record.Inode != 0 {
+			if node.kind == kindDir {
+				return nil, errno.Wrap(errno.Invalid, "快照中的目录不能含硬链接")
+			}
+			if previous := aliases[record.Inode]; previous != nil {
+				if previous.kind != node.kind || previous.mode != node.mode || previous.uid != node.uid ||
+					previous.gid != node.gid || previous.target != node.target || !bytes.Equal(previous.data, node.data) {
+					return nil, errno.Wrap(errno.Invalid, "快照硬链接内容不一致")
+				}
+				node = previous
+			} else {
+				aliases[record.Inode] = node
+			}
 		}
 		node.name = name
 		node.parent = parent
@@ -242,6 +263,10 @@ func rebuildTree(ctx context.Context, records []nodeRecord) (*inode, error) {
 }
 
 func assignIDs(node *inode, next uint64) uint64 {
+	if node.id != 0 {
+		node.nlink++
+		return next
+	}
 	node.id = next
 	next++
 
@@ -256,7 +281,7 @@ func assignIDs(node *inode, next uint64) uint64 {
 }
 
 func stdfsMode(permissions uint32, kind inodeKind) stdfs.FileMode {
-	mode := stdfs.FileMode(permissions).Perm()
+	mode := stdfs.FileMode(permissions) & (stdfs.ModePerm | stdfs.ModeSetuid | stdfs.ModeSetgid | stdfs.ModeSticky)
 	switch kind {
 	case kindDir:
 		return stdfs.ModeDir | mode
@@ -279,6 +304,8 @@ func nodeFromRecord(record nodeRecord) (*inode, error) {
 		mode:  stdfsMode(record.Mode, kind),
 		atime: record.Atime,
 		mtime: record.Mtime,
+		uid:   record.UID,
+		gid:   record.GID,
 	}
 	switch kind {
 	case kindSymlink:

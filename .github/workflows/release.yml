@@ -4,6 +4,8 @@ on:
     tags: ["v*"]
 permissions:
   contents: write
+concurrency:
+  group: release-${{ github.ref }}
 jobs:
   release:
     runs-on: ubuntu-latest
@@ -48,12 +50,26 @@ jobs:
       - name: Build release CLIs and SBOM
         shell: bash
         run: sh testdata/release/build-release.sh dist "${GITHUB_REF_NAME}"
-      - name: Create draft release
+      - name: Prepare draft release
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
-        run: gh release create "$RELEASE_TAG" dist/* --verify-tag --generate-notes --draft
+        run: |
+          release=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" |
+            jq -sc --arg tag "$RELEASE_TAG" 'map(.[]) | map(select(.tag_name == $tag))')
+          if [ "$release" = '[]' ]; then
+            gh release create "$RELEASE_TAG" dist/* --verify-tag --generate-notes --draft
+          else
+            if ! jq -e --arg tag "$RELEASE_TAG" '
+              length == 1 and .[0].draft and .[0].tag_name == $tag
+            ' >/dev/null <<<"$release"; then
+              echo "Refusing to modify an existing published release or ambiguous draft" >&2
+              exit 1
+            fi
+            gh release upload "$RELEASE_TAG" dist/* --clobber
+          fi
       - name: Download and verify release in an empty directory
         env:
           GH_TOKEN: ${{ github.token }}
@@ -63,6 +79,7 @@ jobs:
           download="$RUNNER_TEMP/release-download"
           mkdir -p "$download"
           gh release download "$RELEASE_TAG" -D "$download"
+          cmp dist/SHA256SUMS "$download/SHA256SUMS"
           sh testdata/release/verify-download.sh "$download" "$RELEASE_TAG"
       - name: Verify downloaded default CLI through real PTY
         env:

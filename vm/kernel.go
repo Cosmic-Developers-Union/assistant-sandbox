@@ -1537,15 +1537,40 @@ func (k *Kernel) SignalAll(except proc.PID, n signal.Number) error {
 }
 
 func (k *Kernel) SignalGroup(pgid proc.PID, n signal.Number) error {
+	if !n.Valid() {
+		return errno.Invalid
+	}
 	k.mu.Lock()
-	closed := k.closed
-	k.mu.Unlock()
-	if closed {
+	if k.closed {
+		k.mu.Unlock()
 		return errno.Cancelled
 	}
-	return job.SignalGroup(k.table, pgid, n, func(pid proc.PID, num signal.Number) error {
-		return k.Signal(pid, num)
-	})
+	targets := job.Members(k.table, pgid)
+	if !signal.Unmaskable(n) {
+		maskBit := uint64(1) << (n - 1)
+		for i, pid := range targets {
+			// Submit one signal per process. A thread that can take it
+			// now gets priority over the leader's pending set.
+			for _, member := range k.table.Threads(pid) {
+				mask, err := k.signals.Mask(uint64(member.ID))
+				if err == nil && member.State != proc.Zombie && mask&maskBit == 0 {
+					targets[i] = member.ID
+					break
+				}
+			}
+		}
+	}
+	k.mu.Unlock()
+	if len(targets) == 0 {
+		return errno.NoProcess
+	}
+	var errs []error
+	for _, target := range targets {
+		if err := k.Signal(target, n); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func (k *Kernel) SetPGID(caller, target, pgid proc.PID) error {
@@ -2877,7 +2902,7 @@ func (c procControl) ClearTidAtExit(ctx context.Context, write func(context.Cont
 	delete(c.k.tidAddresses, c.self)
 	c.k.mu.Unlock()
 	if write != nil {
-		_ = write(ctx, address, make([]byte, 8))
+		_ = write(ctx, address, make([]byte, 4))
 	}
 	// 唤醒键按线程组(K02):等待 join 的线程与退出线程同组。
 	owner := uint64(c.self)

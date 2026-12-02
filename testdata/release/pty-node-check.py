@@ -4,100 +4,67 @@
 from __future__ import annotations
 
 import argparse
-import errno
-import fcntl
-import os
+import re
 from pathlib import Path
-import pty
-import select
-import struct
-import subprocess
-import termios
-import time
+
+from node_pty import HarnessError, PTYSession, interrupt_node
+from perf_samples import NATIVE_LATENCY_LIMITS
 
 BENCHMARK = "console.time('bench'); let s = 0; for (let i = 0; i < 1e8; i++) s += Math.sqrt(i); console.timeEnd('bench'); console.log(s);"
 RESULT = "666666661666.567"
 
 
-class PTYSession:
-    def __init__(self, command: list[str], transcript: Path) -> None:
-        self.transcript = transcript
-        self.master, slave = pty.openpty()
-        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 120, 0, 0))
-        self.process = subprocess.Popen(
-            command,
-            stdin=slave,
-            stdout=slave,
-            stderr=slave,
-            start_new_session=True,
-            close_fds=True,
-        )
-        os.close(slave)
-        self.pending = bytearray()
-        self.closed = False
-
-    def read(self, timeout: float) -> bytes:
-        ready, _, _ = select.select([self.master], [], [], timeout)
-        if not ready:
-            return b""
-        try:
-            chunk = os.read(self.master, 65536)
-        except OSError as exc:
-            if exc.errno == errno.EIO:
-                self.closed = True
-                return b""
-            raise
-        if not chunk:
-            self.closed = True
-            return b""
-        with self.transcript.open("ab") as output:
-            output.write(chunk)
-        self.pending.extend(chunk)
-        return chunk
-
-    def expect(self, needle: bytes, timeout: float, description: str) -> bytes:
-        deadline = time.monotonic() + timeout
-        start = 0
-        while time.monotonic() < deadline:
-            found = self.pending.find(needle, start)
-            if found >= 0:
-                end = found + len(needle)
-                data = bytes(self.pending[start:end])
-                del self.pending[:end]
-                return data
-            self.read(min(0.25, max(0.0, deadline - time.monotonic())))
-            if self.closed and self.process.poll() is not None:
-                break
-        raise RuntimeError(f"timeout waiting for {description}; tail={bytes(self.pending[-2000:])!r}")
-
-    def send(self, data: str) -> None:
-        os.write(self.master, data.encode())
-
-    def finish(self, timeout: float = 15) -> int:
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            self.read(min(0.25, max(0.0, deadline - time.monotonic())))
-            if self.process.poll() is not None:
-                return self.process.returncode
-        self.process.kill()
-        raise RuntimeError("CLI did not exit after shell exit")
-
-
-def run_case(binary: Path, transcript: Path, strict: bool, expect_backend: str | None = None, expect_arch: str | None = None) -> None:
+def run_case(
+    binary: Path,
+    transcript: Path,
+    strict: bool,
+    expect_backend: str | None,
+    expect_arch: str | None,
+    backend: str | None,
+    interrupt_only: bool,
+) -> None:
     command = [str(binary)]
+    if backend is not None:
+        command.append("--backend=" + backend)
     if strict:
         command.append("--allow-guest-rwx=false")
-    session = PTYSession(command, transcript)
+    shell_timeout = node_timeout = 180.0
+    interrupt_timeout = exit_timeout = 15.0
+    if expect_backend == "linux/amd64":
+        shell_timeout = 2 * NATIVE_LATENCY_LIMITS["shell_ready_seconds"]
+        node_timeout = 2 * NATIVE_LATENCY_LIMITS["node_ready_seconds"]
+        interrupt_timeout = 2 * NATIVE_LATENCY_LIMITS["interrupt_seconds"]
+        exit_timeout = 2 * NATIVE_LATENCY_LIMITS["exit_seconds"]
+    elif expect_backend == "riscv64" and interrupt_only:
+        shell_timeout = 3.0
+        node_timeout = 10.0
+    session = PTYSession(command, transcript, controlling=True)
     try:
-        session.expect(b"sandbox:/work# ", 180, "initial shell prompt")
+        startup = session.expect(b"sandbox:/work# ", shell_timeout, "initial shell prompt")
+        banners = re.findall(rb"(?m)^assistant-sandbox [^ \r\n]+ \((linux/amd64|riscv64)\)\r?$", startup)
+        if len(banners) != 1 or (expect_backend is not None and banners[0] != expect_backend.encode()):
+            raise HarnessError(f"unexpected startup banner: {startup!r}")
+        warnings = startup.count(b"assistant-sandbox: warning: using the slower RISC-V compatibility backend")
+        if warnings != int(banners[0] == b"riscv64" and backend is None):
+            raise HarnessError(f"unexpected fallback warnings: {startup!r}")
+        if any(marker.encode() in startup for marker in ("进入交互会话", "执行后端=")):
+            raise HarnessError(f"legacy startup text: {startup!r}")
+        if expect_backend == "linux/amd64":
+            if b"cannot set terminal process group" in startup or b"no job control in this shell" in startup:
+                raise HarnessError(f"Bash did not acquire its controlling terminal: {startup!r}")
+            session.send("if [[ $- == *m* ]]; then printf 'job-control-%s\\n' on; fi\n")
+            session.expect(b"job-control-on\r\n", 5, "Bash job control")
+            session.expect(b"sandbox:/work# ", 5, "shell prompt after checking job control")
+            session.send("printf 'line-edit-%s\\n' ac\x1b[Db\n")
+            session.expect(b"line-edit-abc\r\n", 15, "Bash left-arrow editing")
+            session.expect(b"sandbox:/work# ", 15, "shell prompt after editing")
         session.send("node\n")
+        session.expect(b"> ", node_timeout, "first Node prompt")
         if strict:
-            session.expect(b"> ", 180, "strict Node prompt")
             session.send("console.log(process.version, process.arch, 6 * 7)\n")
             session.expect(b"42", 60, "strict Node arithmetic")
             session.expect(b"> ", 10, "strict Node prompt after arithmetic")
         else:
-            session.expect(b"> ", 180, "Node prompt")
             session.send("process.version\n")
             session.expect(b"v22.", 30, "guest Node version")
             session.expect(b"> ", 10, "Node prompt after version")
@@ -109,24 +76,44 @@ def run_case(binary: Path, transcript: Path, strict: bool, expect_backend: str |
                 session.send("process.env.ASSISTANT_SANDBOX_BACKEND\n")
                 session.expect(expect_backend.encode(), 30, "actual guest backend")
                 session.expect(b"> ", 10, "Node prompt after backend")
-            session.send(BENCHMARK + "\n")
-            session.expect(b"bench:", 600, "benchmark timing")
-            session.expect(RESULT.encode(), 60, "benchmark result")
-            session.expect(b"> ", 60, "Node prompt after benchmark")
-            session.send("s\n")
-            session.expect(RESULT.encode(), 30, "persistent s variable")
-            session.expect(b"> ", 10, "Node prompt after variable readback")
+            if not interrupt_only:
+                session.send(BENCHMARK + "\n")
+                session.expect(b"bench:", 600, "benchmark timing")
+                session.expect(RESULT.encode(), 60, "benchmark result")
+                session.expect(b"> ", 60, "Node prompt after benchmark")
+                session.send("s\n")
+                session.expect(RESULT.encode(), 30, "persistent s variable")
+                session.expect(b"> ", 10, "Node prompt after variable readback")
+            recovery = interrupt_node(session, interrupt_timeout)
+            if recovery > interrupt_timeout:
+                raise HarnessError(f"Node Ctrl-C recovery took {recovery:.3f}s")
         session.send(".exit\n")
-        session.expect(b"sandbox:/work# ", 60, "shell prompt after Node")
-        session.send("exit\n")
+        session.expect(b"sandbox:/work# ", exit_timeout, "shell prompt after Node")
+        session.send("printf 'shell-recovered-%s\\n' yes\n")
+        session.expect(b"shell-recovered-yes\r\n", 15, "usable Bash after Node exit")
+        session.expect(b"sandbox:/work# ", 15, "Bash prompt after command")
+        if expect_backend == "linux/amd64":
+            session.send("printf 'pty-tail-%s' verified; exit\n")
+            session.expect(b"pty-tail-verified", 15, "final output before Bash exits")
+        else:
+            session.send("exit\n")
         code = session.finish()
         if code != 0:
             raise RuntimeError(f"CLI exited with {code}")
     finally:
-        if session.process.poll() is None:
-            session.process.kill()
-            session.process.wait()
-        os.close(session.master)
+        session.close()
+
+
+def run_no_pty_case(binary: Path, transcript: Path) -> None:
+    session = PTYSession([str(binary), "--no-pty", "--session"], transcript, controlling=True)
+    try:
+        session.send("printf 'no-pty-%s\\n' \"$ASSISTANT_SANDBOX_BACKEND\"; exit\n")
+        session.expect(b"no-pty-linux/amd64\r\n", 30, "native no-PTY output")
+        code = session.finish()
+        if code != 0:
+            raise RuntimeError(f"no-PTY CLI exited with {code}")
+    finally:
+        session.close()
 
 
 def main() -> None:
@@ -136,10 +123,18 @@ def main() -> None:
     parser.add_argument("--strict", action="store_true")
     parser.add_argument("--expect-backend")
     parser.add_argument("--expect-arch")
+    parser.add_argument("--backend", choices=("linux/amd64", "riscv64"))
+    parser.add_argument("--interrupt-only", action="store_true", help="skip the slow compute benchmark")
     args = parser.parse_args()
     args.transcript.parent.mkdir(parents=True, exist_ok=True)
     args.transcript.write_bytes(b"")
-    run_case(args.binary.resolve(), args.transcript, args.strict, args.expect_backend, args.expect_arch)
+    run_case(
+        args.binary.resolve(), args.transcript, args.strict, args.expect_backend,
+        args.expect_arch, args.backend, args.interrupt_only,
+    )
+    if args.expect_backend == "linux/amd64":
+        no_pty_log = args.transcript.with_suffix(".no-pty.log")
+        run_no_pty_case(args.binary.resolve(), no_pty_log)
     print(f"PTY acceptance passed: {'strict' if args.strict else 'default'}; transcript={args.transcript}")
 
 

@@ -12,6 +12,7 @@ import (
 )
 
 type mount struct {
+	id    int
 	point string
 	sys   vmfs.System
 }
@@ -63,7 +64,7 @@ func (m *Mounts) Mount(point string, system vmfs.System) error {
 			}
 		}
 	}
-	m.mounts = append(m.mounts, mount{point: clean, sys: system})
+	m.mounts = append(m.mounts, mount{id: len(m.mounts) + 1, point: clean, sys: system})
 
 	for i := 1; i < len(m.mounts); i++ {
 		for j := i; j > 0 && len(m.mounts[j].point) > len(m.mounts[j-1].point); j-- {
@@ -84,6 +85,29 @@ func (m *Mounts) Points() []string {
 		out = append(out, entry.point)
 	}
 	return out
+}
+
+type MountInfo struct {
+	ID, Parent int
+	Point      string
+	ReadOnly   bool
+}
+
+// MountTable describes the guest mount hierarchy without exposing backing paths.
+func (m *Mounts) MountTable() []MountInfo {
+	table := make([]MountInfo, 0, len(m.mounts))
+	for _, entry := range m.mounts {
+		info := MountInfo{ID: entry.id, Point: entry.point}
+		if entry.point != "/" {
+			parent, _ := m.parentMount(entry.point)
+			info.Parent = parent.id
+		}
+		if view, ok := entry.sys.(interface{ ReadOnly() bool }); ok {
+			info.ReadOnly = view.ReadOnly()
+		}
+		table = append(table, info)
+	}
+	return table
 }
 
 func (m *Mounts) parentMount(point string) (mount, bool) {

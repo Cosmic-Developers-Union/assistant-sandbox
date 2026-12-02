@@ -1,0 +1,107 @@
+--- a/arch/um/drivers/ubd_kern.c
++++ b/arch/um/drivers/ubd_kern.c
+@@ -1440,11 +1440,14 @@
+ 	return map_error(0);
+ }
+ 
+-static void do_fd_io(struct io_thread_req *req, struct io_desc *desc)
++/* The single I/O worker gathers adjacent bio segments into one transfer. */
++static char fd_io_buffer[512 * 1024];
++
++static void do_fd_io(struct io_thread_req *req)
+ {
+ 	enum ubd_fd_operation op;
+-	unsigned int length = 0;
+-	char *buffer = NULL;
++	unsigned int length, offset;
++	int i = 0, j, err;
+ 
+ 	switch (req_op(req->req)) {
+ 	case REQ_OP_READ:
+@@ -1454,23 +1457,52 @@
+ 		op = UBD_FD_WRITE;
+ 		break;
+ 	case REQ_OP_FLUSH:
+-		op = UBD_FD_FLUSH;
+-		break;
++		req->error = map_error(-ubd_fd_io(req->fds[0], UBD_FD_FLUSH,
++						 0, 0, NULL));
++		return;
+ 	case REQ_OP_DISCARD:
+ 	case REQ_OP_WRITE_ZEROES:
+-		op = UBD_FD_ZERO;
+-		break;
++		req->error = map_error(-ubd_fd_io(req->fds[0], UBD_FD_ZERO,
++				req->offset, req->io_desc[0].length, NULL));
++		return;
+ 	default:
+ 		req->error = BLK_STS_NOTSUPP;
+ 		return;
+ 	}
+-	if (op != UBD_FD_FLUSH) {
+-		length = desc->length;
+-		buffer = desc->buffer;
+-	}
+-	req->error = map_error(-ubd_fd_io(req->fds[0], op, req->offset,
+-					 length, buffer));
+-	req->offset += length;
++	while (i < req->desc_cnt) {
++		length = 0;
++		for (j = i; j < req->desc_cnt; j++) {
++			struct io_desc *segment = &req->io_desc[j];
++
++			if (segment->length > sizeof(fd_io_buffer) - length)
++				break;
++			if (op == UBD_FD_WRITE)
++				memcpy(fd_io_buffer + length, segment->buffer,
++				       segment->length);
++			length += segment->length;
++		}
++		if (!length) {
++			req->error = BLK_STS_IOERR;
++			return;
++		}
++		err = ubd_fd_io(req->fds[0], op, req->offset, length, fd_io_buffer);
++		if (err) {
++			req->error = map_error(-err);
++			return;
++		}
++		if (op == UBD_FD_READ) {
++			offset = 0;
++			while (i < j) {
++				struct io_desc *segment = &req->io_desc[i++];
++
++				memcpy(segment->buffer, fd_io_buffer + offset,
++				       segment->length);
++				offset += segment->length;
++			}
++		}
++		i = j;
++		req->offset += length;
++	}
+ }
+ 
+ static void do_io(struct io_thread_req *req, struct io_desc *desc)
+@@ -1479,11 +1511,6 @@
+ 	unsigned long len;
+ 	int n, nsectors, start, end, bit;
+ 	__u64 off;
+-
+-	if (req->fd_backed) {
+-		do_fd_io(req, desc);
+-		return;
+-	}
+ 
+ 	/* FLUSH is really a special case, we cannot "case" it with others */
+ 
+@@ -1591,6 +1618,10 @@
+ 			int i;
+ 
+ 			io_count++;
++			if (req->fd_backed) {
++				do_fd_io(req);
++				continue;
++			}
+ 			for (i = 0; !req->error && i < req->desc_cnt; i++)
+ 				do_io(req, &(req->io_desc[i]));
+ 

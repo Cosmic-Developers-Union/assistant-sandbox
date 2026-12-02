@@ -1,42 +1,36 @@
 #!/usr/bin/env python3
 """Run the X12 real-PTY Node and Python/Node performance gates.
 
-The Node benchmark uses five fresh host/guest REPL pairs.  The six language
-scenes reuse the scripts from internal/guest/performance_languages_test.go and
-use five fresh process pairs per scene.  Guest invocations use the default CLI
-with no backend override.  stdout is one raw JSON report; a failed gate exits
-non-zero after the report has been written.
+Each of five fresh host/guest pairs measures REPL readiness, two compute
+loops and Ctrl-C recovery. Six language scenes use five fresh process pairs
+per scene. Guest invocations use the default CLI. stdout is one JSON report
+and a failed gate exits non-zero.
 """
 
 from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
-import errno
-import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
 import platform
-import pty
 import re
-import select
 import shlex
 import shutil
-import signal
-import struct
 import subprocess
 import sys
 import tempfile
-import termios
 import time
 from typing import Any, Sequence
 
-from perf_samples import DEFAULT_GATE, evaluate_pair_samples
+from node_pty import HarnessError, PTYSession, interrupt_node
+from perf_samples import DEFAULT_GATE, evaluate_node_repl, evaluate_pair_samples
 
 BENCHMARK = "console.time('bench'); let s = 0; for (let i = 0; i < 1e8; i++) s += Math.sqrt(i); console.timeEnd('bench'); console.log(s);"
 RESULT = "666666661666.567"
+BITWISE_BENCHMARK = 'let t=Date.now(),s=0;for(let i=0;i<1e8;i++)s=(s+i)^i;console.log(s,Date.now()-t+" ms");'
 EXPECTED_NODE_VERSION = "v22.23.5"
 EXPECTED_PYTHON_VERSION = "3.12.16"
 GUEST_BACKEND = "linux/amd64"
@@ -72,122 +66,11 @@ console.log(data.length);
 
 ANSI = re.compile(rb"\x1b\[[0-?]*[ -/]*[@-~]")
 BENCH_TIMING = re.compile(rb"bench:\s*([0-9]+(?:\.[0-9]+)?)(ms|s|m|h)\r?\n")
+OPTIONAL_ANSI = rb"(?:" + ANSI.pattern + rb")*"
+BITWISE_TIMING = re.compile(
+    rb"(?:^|\r?\n)" + OPTIONAL_ANSI + rb"(-?[0-9]+)" + OPTIONAL_ANSI + rb" ([0-9]+) ms\r?\n"
+)
 NODE_METADATA = re.compile(rb"__PERF_META__(\{[^\r\n]*\})")
-
-
-class HarnessError(RuntimeError):
-    pass
-
-
-class PTYSession:
-    """A small reusable real-PTY session with byte-exact transcript capture."""
-
-    def __init__(self, command: list[str], transcript: Path) -> None:
-        self.transcript = transcript
-        self.transcript.parent.mkdir(parents=True, exist_ok=True)
-        self.transcript.write_bytes(b"")
-        self.master, slave = pty.openpty()
-        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 120, 0, 0))
-        try:
-            self.launch_started = time.monotonic()
-            self.process = subprocess.Popen(
-                command,
-                stdin=slave,
-                stdout=slave,
-                stderr=slave,
-                start_new_session=True,
-                close_fds=True,
-            )
-        except BaseException:
-            os.close(slave)
-            os.close(self.master)
-            raise
-        os.close(slave)
-        self.pending = bytearray()
-        self.closed = False
-
-    def read(self, timeout: float) -> bytes:
-        ready, _, _ = select.select([self.master], [], [], timeout)
-        if not ready:
-            return b""
-        try:
-            chunk = os.read(self.master, 65536)
-        except OSError as exc:
-            if exc.errno == errno.EIO:
-                self.closed = True
-                return b""
-            raise
-        if not chunk:
-            self.closed = True
-            return b""
-        with self.transcript.open("ab") as output:
-            output.write(chunk)
-        self.pending.extend(chunk)
-        return chunk
-
-    def expect(self, needle: bytes, timeout: float, description: str) -> bytes:
-        deadline = time.monotonic() + timeout
-        start = 0
-        while time.monotonic() < deadline:
-            found = self.pending.find(needle, start)
-            if found >= 0:
-                end = found + len(needle)
-                data = bytes(self.pending[start:end])
-                del self.pending[:end]
-                return data
-            self.read(min(0.25, max(0.0, deadline - time.monotonic())))
-            if self.closed and self.process.poll() is not None:
-                break
-        raise HarnessError(
-            f"timeout waiting for {description}; tail={bytes(self.pending[-2000:])!r}"
-        )
-
-    def expect_match(
-        self, pattern: re.Pattern[bytes], timeout: float, description: str
-    ) -> re.Match[bytes]:
-        deadline = time.monotonic() + timeout
-        start = 0
-        while time.monotonic() < deadline:
-            found = pattern.search(bytes(self.pending), start)
-            if found is not None:
-                end = found.end()
-                del self.pending[:end]
-                return found
-            self.read(min(0.25, max(0.0, deadline - time.monotonic())))
-            if self.closed and self.process.poll() is not None:
-                break
-        raise HarnessError(
-            f"timeout waiting for {description}; tail={bytes(self.pending[-2000:])!r}"
-        )
-
-    def send(self, data: str) -> None:
-        encoded = data.encode()
-        while encoded:
-            written = os.write(self.master, encoded)
-            encoded = encoded[written:]
-
-    def finish(self, timeout: float = 15) -> int:
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            self.read(min(0.25, max(0.0, deadline - time.monotonic())))
-            if self.process.poll() is not None:
-                return self.process.returncode
-        raise HarnessError("process did not exit after shell/REPL exit")
-
-    def close(self) -> None:
-        try:
-            if self.process.poll() is None:
-                try:
-                    os.killpg(self.process.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
-                try:
-                    self.process.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    self.process.kill()
-                    self.process.wait(timeout=5)
-        finally:
-            os.close(self.master)
 
 
 def resolve_program(value: str) -> str:
@@ -265,12 +148,10 @@ def memory_bytes() -> int | None:
 
 
 def git_commit() -> str | None:
-    candidates = [Path.cwd(), Path(__file__).resolve().parents[2]]
-    visited: set[Path] = set()
+    candidates = dict.fromkeys([Path.cwd(), *Path(__file__).resolve().parents])
     for directory in candidates:
-        if directory in visited:
+        if not (directory / ".git").exists():
             continue
-        visited.add(directory)
         try:
             return command_output(["git", "-C", str(directory), "rev-parse", "HEAD"])
         except (HarnessError, OSError, subprocess.SubprocessError):
@@ -379,13 +260,19 @@ def run_node_repl(
     startup_timeout: float,
     bench_timeout: float,
 ) -> dict[str, Any]:
-    session = PTYSession(command, transcript)
+    session = PTYSession(command, transcript, controlling=True)
     try:
+        node_started = session.launch_started
+        timings: dict[str, float] = {}
         if guest:
             session.expect(b"sandbox:/work# ", startup_timeout, "initial shell prompt")
+            node_started = time.monotonic()
+            timings["shell_ready_seconds"] = node_started - session.launch_started
             session.send("node\n")
         session.expect(b"> ", startup_timeout, "first Node prompt")
-        startup = time.monotonic() - session.launch_started
+        node_ready = time.monotonic()
+        timings["startup_seconds"] = node_ready - session.launch_started
+        timings["node_ready_seconds"] = node_ready - node_started
         expression = (
             "console.log('__PERF_META__' + JSON.stringify({"
             "version: process.version, arch: process.arch, "
@@ -423,17 +310,45 @@ def run_node_repl(
         session.send("s\n")
         session.expect(RESULT.encode(), 30, "persistent s variable")
         session.expect(b"> ", 30, "Node prompt after variable readback")
+
+        # Reuse the exact reported expression inside a fresh Node REPL.
+        # Starting a second REPL avoids the first benchmark's lexical `s`.
         session.send(".exit\n")
         if guest:
-            session.expect(b"sandbox:/work# ", 60, "shell prompt after Node")
+            session.expect(b"sandbox:/work# ", 10, "shell prompt between benchmarks")
+            session.send("node\n")
+        else:
+            if session.finish() != 0:
+                raise HarnessError("host REPL did not exit after Math.sqrt")
+            session.close()
+            session = PTYSession(command, transcript.with_suffix(".bitwise.pty.log"), controlling=True)
+        session.expect(b"> ", startup_timeout, "bitwise REPL prompt")
+        session.send(BITWISE_BENCHMARK + "\n")
+        bitwise = session.expect_match(BITWISE_TIMING, bench_timeout, "bitwise loop result")
+        bitwise_result = int(bitwise.group(1))
+        if bitwise_result != 0:
+            raise HarnessError(f"bitwise loop returned {bitwise_result}, expected 0")
+        session.expect(b"> ", 15, "Node prompt after bitwise loop")
+
+        timings["interrupt_seconds"] = interrupt_node(session, 10)
+        exit_started = time.monotonic()
+        session.send(".exit\n")
+        if guest:
+            session.expect(b"sandbox:/work# ", 10, "shell prompt after Node SIGINT and exit")
+            timings["exit_seconds"] = time.monotonic() - exit_started
+            session.send("printf 'shell-recovered-%s\\n' yes\n")
+            session.expect(b"shell-recovered-yes\r\n", 10, "usable Bash after Node exit")
+            session.expect(b"sandbox:/work# ", 10, "shell prompt after command")
             session.send("exit\n")
         code = session.finish()
         if code != 0:
             raise HarnessError(f"{'guest' if guest else 'host'} REPL exited {code}")
         return {
-            "startup_seconds": startup,
+            **timings,
             "bench_seconds": elapsed,
             "bench_raw": raw_timing,
+            "bitwise_seconds": int(bitwise.group(2)) / 1000,
+            "bitwise_result": bitwise_result,
             "result": RESULT,
             "s_readback": RESULT,
             "node": node,
@@ -544,10 +459,14 @@ class GuestShell:
         self.counter += 1
         token = f"{os.getpid()}-{self.counter}"
         marker = re.compile(
-            rb"(.*)\x1ePERF-END:" + token.encode() + rb":(\d+)\x1f", re.DOTALL
+            rb"\x1ePERF-START:" + token.encode() + rb"\x1f"
+            rb"(.*?)\x1ePERF-END:" + token.encode() + rb":(\d+)\x1f",
+            re.DOTALL,
         )
         wrapped = (
-            "cd /work && "
+            "printf '\\036PERF-START:"
+            + token
+            + "\\037'; cd /work && "
             + command
             + "; __assistant_perf_status=$?; printf '\\036PERF-END:"
             + token
@@ -650,17 +569,7 @@ def run_node_gate(
 
 
 def update_node_summary(section: dict[str, Any]) -> None:
-    bench = evaluate_pair_samples(section["pairs"], "bench_seconds", DEFAULT_GATE)
-    startup = evaluate_pair_samples(section["pairs"], "startup_seconds", DEFAULT_GATE)
-    section.update(
-        {
-            "bench": bench,
-            "startup": startup,
-            "ratio": bench["ratio"],
-            "gate": DEFAULT_GATE,
-            "passed": bench["passed"],
-        }
-    )
+    section.update(evaluate_node_repl(section["pairs"]))
 
 
 def run_language_gate(
@@ -714,13 +623,15 @@ def new_report(metadata: dict[str, Any]) -> dict[str, Any]:
             "pairs": [],
         }
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "status": "running",
         "passed": False,
         "gate": DEFAULT_GATE,
         "pair_count": PAIR_COUNT,
         "benchmark": BENCHMARK,
         "expected_result": RESULT,
+        "bitwise_benchmark": BITWISE_BENCHMARK,
+        "bitwise_expected_result": 0,
         "metadata": metadata,
         "node_repl": {"pairs": []},
         "language_scenes": language_scenes,
@@ -763,8 +674,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--host-python", default="python3")
     parser.add_argument("--expected-node-version", default=EXPECTED_NODE_VERSION)
     parser.add_argument("--expected-python-version", default=EXPECTED_PYTHON_VERSION)
-    parser.add_argument("--startup-timeout", type=float, default=180)
-    parser.add_argument("--bench-timeout", type=float, default=900)
+    parser.add_argument("--startup-timeout", type=float, default=15)
+    parser.add_argument("--bench-timeout", type=float, default=60)
     parser.add_argument("--scene-timeout", type=float, default=300)
     args = parser.parse_args(argv)
     if args.startup_timeout <= 0 or args.bench_timeout <= 0 or args.scene_timeout <= 0:
@@ -781,7 +692,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         else output.parent / "perf-pty-transcripts"
     )
     report: dict[str, Any] = {
-        "schema_version": 1,
+        "schema_version": 2,
         "status": "running",
         "passed": False,
         "error": None,
