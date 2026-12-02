@@ -24,7 +24,8 @@ class PTYSession:
     """A small reusable real-PTY session with byte-exact transcript capture."""
 
     def __init__(
-        self, command: list[str], transcript: Path, *, controlling: bool = False
+        self, command: list[str], transcript: Path, *, controlling: bool = False,
+        env: dict[str, str] | None = None,
     ) -> None:
         self.transcript = transcript
         self.transcript.parent.mkdir(parents=True, exist_ok=True)
@@ -44,6 +45,7 @@ class PTYSession:
                 start_new_session=True,
                 close_fds=True,
                 preexec_fn=acquire_terminal if controlling else None,
+                env=env,
             )
         except BaseException:
             os.close(slave)

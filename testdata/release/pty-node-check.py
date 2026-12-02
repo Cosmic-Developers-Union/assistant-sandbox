@@ -4,9 +4,10 @@
 from __future__ import annotations
 
 import argparse
+import os
 import re
-from time import monotonic
 from pathlib import Path
+from time import monotonic
 
 from node_pty import HarnessError, PTYSession, interrupt_node
 from perf_samples import NATIVE_LATENCY_LIMITS
@@ -18,12 +19,16 @@ RESULT = b"666666661666.567"
 
 
 def run_case(binary: Path, transcript: Path) -> None:
-    session = PTYSession([str(binary)], transcript, controlling=True)
+    environment = os.environ | {"TERM": "xterm-ghostty", "TERMINFO": "/host-only/terminfo"}
+    session = PTYSession([str(binary)], transcript, controlling=True, env=environment)
     try:
         startup = session.expect(PROMPT, 2 * NATIVE_LATENCY_LIMITS["shell_ready_seconds"], "initial shell prompt")
         shell_ready = monotonic() - session.launch_started
         if BACKEND not in startup or b"no job control in this shell" in startup:
             raise HarnessError(f"unexpected startup output: {startup!r}")
+        session.send("if [[ $TERM == xterm-ghostty ]] && clear; then printf 'ghostty-%s\\n' ok; fi\n")
+        session.expect(b"ghostty-ok\r\n", 5, "Ghostty terminfo and clear")
+        session.expect(PROMPT, 5, "shell prompt after clear")
         session.send("if [[ $- == *m* ]]; then printf 'job-control-%s\\n' on; fi\n")
         session.expect(b"job-control-on\r\n", 5, "Bash job control")
         session.expect(PROMPT, 5, "shell prompt after job control")

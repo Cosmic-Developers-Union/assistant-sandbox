@@ -62,20 +62,6 @@ type Addr struct {
 	Path   string // AF_UNIX
 }
 
-// AddrIPv4FromBytes 由 4 字节构造 IPv4 地址(sockaddr 解码用)。
-func AddrIPv4FromBytes(raw []byte) netip.Addr {
-	if len(raw) != 4 {
-		return netip.Addr{}
-	}
-	return netip.AddrFrom4([4]byte{raw[0], raw[1], raw[2], raw[3]})
-}
-
-// AddrIPv4Bytes 返回 IPv4 地址的 4 字节编码(sockaddr 编码用)。
-func AddrIPv4Bytes(addr netip.Addr) []byte {
-	encoded := addr.As4()
-	return encoded[:]
-}
-
 // Namespace 是一个 VM 的网络命名空间(M01):地址配置、监听注册表与
 // 连接撮合都在命名空间内完成。两台 VM 各有独立命名空间,端口互不冲突。
 type Namespace struct {

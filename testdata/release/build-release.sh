@@ -10,7 +10,7 @@ output=$1
 version=$2
 mkdir -p "$output"
 binary="$output/assistant-sandbox-linux-amd64"
-make build VERSION="$version" CLI_OUTPUT="$binary"
+make build GOOS=linux GOARCH=amd64 VERSION="$version" CLI_OUTPUT="$binary"
 go version -m "$binary" > "$output/SBOM.txt"
 (
   cd "$output"

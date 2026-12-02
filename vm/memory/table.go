@@ -7,7 +7,6 @@ import (
 	"slices"
 	"sort"
 	"sync"
-	"unsafe"
 
 	"github.com/Cosmic-Developers-Union/assistant-sandbox/vm/errno"
 )
@@ -23,38 +22,6 @@ type Table struct {
 	// allowWX 是显式兼容模式，仅供需要同时写与执行同一 guest 页的
 	// 运行时（例如标准 V8 JIT）使用；宿主翻译缓存仍保持 W^X。
 	allowWX bool
-
-	instructionPages [256]instructionPage
-	codeGeneration   uint64
-	fetchedCodePages map[uint64]struct{}
-
-	memoryViewValid     bool
-	memoryViewRegionsOK bool
-	memoryViewRegions   []uint64
-	memoryViewPages     []uint64
-	memoryViewAddresses []uintptr
-
-	// annotation 允许装载层在同组线程共享的地址空间上挂每地址空间
-	// 状态(brk/mmap 游标等);内核不解释其内容(K02)。
-	annotation any
-}
-
-type instructionPage struct {
-	page  uint64
-	data  []byte
-	valid bool
-}
-
-func instructionPageSlot(page uint64) uint64 {
-	return (page ^ (page >> 7)) & 255
-}
-
-func (t *Table) instructionPageLocked(page uint64) *instructionPage {
-	entry := &t.instructionPages[instructionPageSlot(page)]
-	if entry.valid && entry.page == page {
-		return entry
-	}
-	return nil
 }
 
 func New(limitBytes uint64) *Table { return &Table{limit: limitBytes} }
@@ -71,20 +38,6 @@ func NewWithOptions(limitBytes uint64, options Options) *Table {
 
 // Limit 返回表的总字节上限(0=不限);换绑重建(H12)沿用同一上限。
 func (t *Table) Limit() uint64 { return t.limit }
-
-// SetAnnotation 挂载每地址空间装载状态。
-func (t *Table) SetAnnotation(value any) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	t.annotation = value
-}
-
-// Annotation 返回挂载的每地址空间状态;未挂载返回 nil。
-func (t *Table) Annotation() any {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return t.annotation
-}
 
 // Clone 复制整个地址空间(fork 语义):区域列表与全部私有页深拷贝,
 // 父子此后对同一虚拟地址的写入互不可见;预算上限一并继承。
@@ -157,7 +110,6 @@ func (t *Table) Unmap(ctx context.Context, start, end uint64) error {
 		}
 	}
 	t.regions = updated
-	t.invalidateRegionViewLocked()
 
 	t.dropPagesLocked(start, end)
 	return nil
@@ -202,8 +154,6 @@ func (t *Table) Protect(ctx context.Context, start, end uint64, prot Prot) error
 	if !t.coversLocked(start, end) {
 		return faultError(FaultUnmapped, start, "修改保护位的范围未被完整映射")
 	}
-	t.invalidateCodeLocked(start, end)
-	t.invalidateRegionViewLocked()
 	updated := make([]Region, 0, len(t.regions)+2)
 	for _, region := range t.regions {
 		if region.End <= start || region.Start >= end {
@@ -302,181 +252,6 @@ func (t *Table) Read(ctx context.Context, address uint64, buffer []byte) error {
 	return t.readLocked(address, buffer, ProtRead)
 }
 
-// FetchInstructionPage 返回包含 address 的不可变指令页快照。
-// 仅当整页都具有执行权限时返回快照。
-func (t *Table) FetchInstructionPage(ctx context.Context, address uint64) (uint64, []byte, uint64, bool, error) {
-	if err := ctx.Err(); err != nil {
-		return 0, nil, 0, false, err
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	page := address / PageSize
-	entry := t.instructionPageLocked(page)
-	if entry == nil {
-		t.cacheInstructionPageLocked(address)
-		entry = t.instructionPageLocked(page)
-	}
-	if entry == nil {
-		return 0, nil, 0, false, nil
-	}
-	return page * PageSize, entry.data, t.codeGeneration, true, nil
-}
-
-// AcquireMemoryView 锁定地址空间并返回批量执行所需的只读区域表与
-// 私有页指针。调用方必须在同一 goroutine 中调用 ReleaseMemoryView。
-// 锁覆盖整个原生批量执行，防止映射或页表在直接访问期间变化。
-// 区域按 [start,end,flags] 三元组展开；flags 低 8 位为保护位，
-// bit 8 表示文件共享后备区间（必须回退 Go 访问）。
-func (t *Table) AcquireMemoryView(ctx context.Context) ([]uint64, []uint64, []uintptr, uint64, bool, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, nil, nil, 0, false, err
-	}
-	t.mu.Lock()
-	if !t.memoryViewValid {
-		refs := make([]pageRef, 0, len(t.pages))
-		for number, data := range t.pages {
-			// #nosec G103 -- 页切片由 Table 持有，原生调用期间持锁且不越过生命周期。
-			refs = append(refs, pageRef{
-				number: number, address: uintptr(unsafe.Pointer(unsafe.SliceData(data))),
-			})
-		}
-		slices.SortFunc(refs, func(left, right pageRef) int {
-			return cmp.Compare(left.number, right.number)
-		})
-		pages := make([]uint64, len(refs))
-		addresses := make([]uintptr, len(refs))
-		for index, ref := range refs {
-			pages[index] = ref.number
-			addresses[index] = ref.address
-		}
-		t.memoryViewPages = pages
-		t.memoryViewAddresses = addresses
-		t.memoryViewValid = true
-	}
-	if !t.memoryViewRegionsOK {
-		regions := make([]uint64, 0, len(t.regions)*3)
-		for _, region := range t.regions {
-			flags := uint64(region.Prot)
-			if region.Backend != nil {
-				flags |= 1 << 8
-			}
-			regions = append(regions, region.Start, region.End, flags)
-		}
-		t.memoryViewRegions = regions
-		t.memoryViewRegionsOK = true
-	}
-	return t.memoryViewRegions, t.memoryViewPages, t.memoryViewAddresses, PageSize, true, nil
-}
-
-type pageRef struct {
-	number  uint64
-	address uintptr
-}
-
-// ReleaseMemoryView 释放 AcquireMemoryView 持有的地址空间锁。
-func (t *Table) ReleaseMemoryView() {
-	t.mu.Unlock()
-}
-
-func (t *Table) invalidateRegionViewLocked() {
-	t.memoryViewRegionsOK = false
-}
-
-func (t *Table) invalidatePageViewLocked() {
-	t.memoryViewValid = false
-}
-
-// addPageLocked 登记一个新生页并增量维护按页号排序的批量视图。
-// 批量执行每次系统调用边界都会取内存视图;若每次重新收集并排序全部
-// 页,Node 启动这类持续分配页面的负载会把时间耗在排序上。
-func (t *Table) addPageLocked(page uint64, data []byte) {
-	t.pages[page] = data
-	if !t.memoryViewValid {
-		return
-	}
-	index := sort.Search(len(t.memoryViewPages), func(index int) bool {
-		return t.memoryViewPages[index] >= page
-	})
-	if index < len(t.memoryViewPages) && t.memoryViewPages[index] == page {
-		// #nosec G103 -- 页切片由 Table 持有,视图只在本表生命周期内使用。
-		t.memoryViewAddresses[index] = uintptr(unsafe.Pointer(unsafe.SliceData(data)))
-		return
-	}
-	// #nosec G103 -- 页切片由 Table 持有,视图只在本表生命周期内使用。
-	address := uintptr(unsafe.Pointer(unsafe.SliceData(data)))
-	t.memoryViewPages = append(t.memoryViewPages, 0)
-	copy(t.memoryViewPages[index+1:], t.memoryViewPages[index:])
-	t.memoryViewPages[index] = page
-	t.memoryViewAddresses = append(t.memoryViewAddresses, 0)
-	copy(t.memoryViewAddresses[index+1:], t.memoryViewAddresses[index:])
-	t.memoryViewAddresses[index] = address
-}
-
-// removePagesFromViewLocked 从按页号排序的视图移除 [start, end) 页。
-// 页面丢弃通常发生在 Unmap/MADV_DONTNEED,比页面新增稀疏;一次
-// 区间删除优于重新收集并排序全部页。
-func (t *Table) removePagesFromViewLocked(start, end uint64) {
-	if !t.memoryViewValid || start >= end {
-		return
-	}
-	first := sort.Search(len(t.memoryViewPages), func(index int) bool {
-		return t.memoryViewPages[index] >= start
-	})
-	last := sort.Search(len(t.memoryViewPages), func(index int) bool {
-		return t.memoryViewPages[index] >= end
-	})
-	if first == last {
-		return
-	}
-	t.memoryViewPages = append(t.memoryViewPages[:first], t.memoryViewPages[last:]...)
-	t.memoryViewAddresses = append(t.memoryViewAddresses[:first], t.memoryViewAddresses[last:]...)
-}
-
-func (t *Table) cacheInstructionPageLocked(address uint64) {
-	page := address / PageSize
-	if t.instructionPageLocked(page) != nil {
-		return
-	}
-	base := page * PageSize
-	if err := t.checkLocked(base, PageSize, ProtExec); err != nil {
-		return
-	}
-	data := make([]byte, PageSize)
-	if err := t.readMappedLocked(base, data); err != nil {
-		t.invalidateCodeLocked(base, base+PageSize)
-		return
-	}
-	if t.fetchedCodePages == nil {
-		t.fetchedCodePages = make(map[uint64]struct{})
-	}
-	t.fetchedCodePages[page] = struct{}{}
-	t.instructionPages[instructionPageSlot(page)] = instructionPage{
-		page: page, data: data, valid: true,
-	}
-}
-
-func (t *Table) invalidateCodeLocked(start, end uint64) {
-	if start >= end || len(t.fetchedCodePages) == 0 {
-		return
-	}
-	invalidated := false
-	for page := start / PageSize; page <= (end-1)/PageSize; page++ {
-		if _, fetched := t.fetchedCodePages[page]; !fetched {
-			continue
-		}
-		delete(t.fetchedCodePages, page)
-		invalidated = true
-		entry := &t.instructionPages[instructionPageSlot(page)]
-		if entry.valid && entry.page == page {
-			entry.valid = false
-			entry.data = nil
-		}
-	}
-	if invalidated {
-		t.codeGeneration++
-	}
-}
-
 // readLocked 在已持锁状态下读取;调用方负责长度非零与上下文检查。
 func (t *Table) readLocked(address uint64, buffer []byte, prot Prot) error {
 	length := uint64(len(buffer))
@@ -532,7 +307,6 @@ func (t *Table) writeLocked(address uint64, buffer []byte) error {
 		t.pages = make(map[uint64][]byte)
 	}
 	end := address + length
-	t.invalidateCodeLocked(address, end)
 	for page := address / PageSize; page <= (end-1)/PageSize; page++ {
 		base := page * PageSize
 		start := max(address, base)
@@ -547,7 +321,7 @@ func (t *Table) writeLocked(address uint64, buffer []byte) error {
 		stored := t.pages[page]
 		if stored == nil {
 			stored = make([]byte, PageSize)
-			t.addPageLocked(page, stored)
+			t.pages[page] = stored
 		}
 		copy(stored[start-base:stop-base], slice)
 	}
@@ -639,7 +413,6 @@ func (t *Table) Load(ctx context.Context, address uint64, content []byte) error 
 		t.pages = make(map[uint64][]byte)
 	}
 	end := address + length
-	t.invalidateCodeLocked(address, end)
 	for page := address / PageSize; page <= (end-1)/PageSize; page++ {
 		base := page * PageSize
 		start := max(address, base)
@@ -647,7 +420,7 @@ func (t *Table) Load(ctx context.Context, address uint64, content []byte) error 
 		stored := t.pages[page]
 		if stored == nil {
 			stored = make([]byte, PageSize)
-			t.addPageLocked(page, stored)
+			t.pages[page] = stored
 		}
 		copy(stored[start-base:stop-base], content[start-address:stop-address])
 	}
@@ -672,8 +445,6 @@ func (t *Table) Sync(ctx context.Context, start, end uint64) error {
 }
 
 func (t *Table) dropPagesLocked(start, end uint64) {
-	t.invalidateCodeLocked(start, end)
-	t.removePagesFromViewLocked(start/PageSize, end/PageSize)
 	for page := start / PageSize; page < end/PageSize; page++ {
 		delete(t.pages, page)
 	}
@@ -799,8 +570,6 @@ func (t *Table) checkBudgetLocked(size uint64) error {
 }
 
 func (t *Table) insertLocked(region Region) {
-	t.invalidateCodeLocked(region.Start, region.End)
-	t.invalidateRegionViewLocked()
 	index := sort.Search(len(t.regions), func(i int) bool {
 		return t.regions[i].Start >= region.Start
 	})
@@ -857,7 +626,6 @@ func (t *Table) Resize(ctx context.Context, oldStart, oldEnd, newEnd uint64) err
 		return err
 	}
 	t.regions = kept
-	t.invalidateRegionViewLocked()
 	return nil
 }
 
@@ -914,7 +682,6 @@ func (t *Table) Move(ctx context.Context, oldStart, oldEnd, newStart uint64) err
 	kept = append(kept, t.regions[index+1:]...)
 	t.regions = kept
 	t.insertLocked(target)
-	t.invalidatePageViewLocked()
 	return nil
 }
 
@@ -973,7 +740,6 @@ func (t *Table) Replace(ctx context.Context, region Region, noReplace bool) erro
 	kept = append(kept, region)
 	slices.SortFunc(kept, func(a, b Region) int { return cmp.Compare(a.Start, b.Start) })
 	t.regions = kept
-	t.invalidateRegionViewLocked()
 	t.dropPagesLocked(region.Start, region.End)
 	return nil
 }

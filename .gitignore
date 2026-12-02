@@ -4,3 +4,4 @@
 /coverage/
 /.idea/
 *.cover
+__pycache__/

@@ -2,7 +2,6 @@ package procfs
 
 import (
 	"context"
-	"errors"
 	stdfs "io/fs"
 	"path"
 	"sort"
@@ -85,8 +84,6 @@ const (
 	mountsName  = "mounts"
 	mountInfo   = "mountinfo"
 )
-
-func isProcPath(path string) bool { return true }
 
 func splitPath(path string) ([]string, error) {
 	if path == "" || path[0] != '/' {
@@ -629,8 +626,4 @@ func itoa(value uint64) string {
 	return string(buffer[index:])
 }
 
-var (
-	_ vmfs.System = (*FS)(nil)
-	_             = errors.Is
-	_             = isProcPath
-)
+var _ vmfs.System = (*FS)(nil)

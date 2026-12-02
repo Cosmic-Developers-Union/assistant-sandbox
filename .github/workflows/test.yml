@@ -34,7 +34,7 @@ jobs:
             ./assistant-sandbox "${RUNNER_TEMP}/guest.pty.log"
       - name: Check release downloads
         run: |
-          sh testdata/release/build-release.sh "${RUNNER_TEMP}/dist" ci
+          GOOS=darwin GOARCH=arm64 sh testdata/release/build-release.sh "${RUNNER_TEMP}/dist" ci
           chmod 0644 "${RUNNER_TEMP}/dist/assistant-sandbox-linux-amd64"
           sh testdata/release/verify-download.sh "${RUNNER_TEMP}/dist" ci
       - uses: actions/upload-artifact@v4

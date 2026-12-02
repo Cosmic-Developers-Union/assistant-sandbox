@@ -25,6 +25,9 @@ var umlLibc []byte
 //go:embed uml-bootstrap-amd64.zst
 var umlBootstrap []byte
 
+//go:embed xterm-ghostty.terminfo
+var ghosttyTerminfo []byte
+
 //go:embed uml-debian-amd64.qcow2.zst.part*
 var umlDebian embed.FS
 
@@ -138,6 +141,9 @@ func WriteUMLInitramfs(ctx context.Context, destination io.Writer, session, syst
 			return err
 		}
 	}
+	if err := image.add("xterm-ghostty", 0o100644, int64(len(ghosttyTerminfo)), 0, 0, bytes.NewReader(ghosttyTerminfo)); err != nil {
+		return err
+	}
 	if err := image.add("dev/ubda", 0o060600, 0, 98, 0, nil); err != nil {
 		return err
 	}
@@ -186,6 +192,9 @@ fi
 /bin/busybox cp /assistant-session /root/run/assistant-sandbox/session
 /bin/busybox cp /bin/busybox /root/run/assistant-sandbox/busybox
 /bin/busybox cp /assistant-apt /root/run/assistant-sandbox/apt-relay
+/bin/busybox mkdir -p /root/run/terminfo/x
+/bin/busybox cp /xterm-ghostty /root/run/terminfo/x/xterm-ghostty
+export TERMINFO_DIRS=/run/terminfo:
 exec /bin/busybox switch_root /root /bin/sh /run/assistant-sandbox/session
 `
 	init := start + mount + run

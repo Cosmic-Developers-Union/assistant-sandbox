@@ -35,3 +35,4 @@
 - Debian 13 基础镜像由 [mmdebstrap 包清单](guest/hostroot/build-debian-rootfs.sh) 生成。
   Debian 用户态软件的版权及许可随客体各包的 `/usr/share/doc/*/copyright` 提供。
   启动用 BusyBox 来自同一镜像的 `busybox-static` 包。
+- `xterm-ghostty` 的 terminfo 来自 [Ghostty v1.4.0 源码](https://github.com/ghostty-org/ghostty/blob/v1.4.0/src/terminfo/ghostty.zig)，使用 `tic -x` 编译。完整许可见 [Ghostty LICENSE](licenses/ghostty-LICENSE)。
