@@ -12,6 +12,9 @@ cd "$directory"
 
 for asset in \
   assistant-sandbox-linux-amd64 \
+  assistant-sandbox-core-linux-amd64.bundle \
+  assistant_sandbox-*.whl \
+  assistant-sandbox-*.tgz \
   SBOM.txt \
   SHA256SUMS; do
   test -s "$asset"
@@ -28,4 +31,9 @@ file assistant-sandbox-linux-amd64 | grep -F 'ELF 64-bit LSB executable, x86-64'
 chmod a+x assistant-sandbox-linux-amd64
 actual=$(PATH=/nonexistent ./assistant-sandbox-linux-amd64 --version)
 test "$actual" = "assistant-sandbox $version"
+actual=$(PATH=/nonexistent ./assistant-sandbox-linux-amd64 exec 'printf sdk-ok')
+test "$actual" = sdk-ok
+actual=$(ASSISTANT_SANDBOX_BUNDLE="$PWD/assistant-sandbox-core-linux-amd64.bundle" \
+    PATH=/nonexistent ./assistant-sandbox-linux-amd64 exec 'printf core-ok')
+test "$actual" = core-ok
 echo "release download verification passed: $version"

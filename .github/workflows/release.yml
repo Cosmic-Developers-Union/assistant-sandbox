@@ -18,6 +18,12 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
       - name: Require Test workflow success for this tag
         env:
           GH_TOKEN: ${{ github.token }}
@@ -58,7 +64,9 @@ jobs:
           release=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" |
             jq -sc --arg tag "$RELEASE_TAG" 'map(.[]) | map(select(.tag_name == $tag))')
           if [ "$release" = '[]' ]; then
-            gh release create "$RELEASE_TAG" dist/assistant-sandbox-linux-amd64 dist/SBOM.txt dist/SHA256SUMS --verify-tag --generate-notes --draft
+            gh release create "$RELEASE_TAG" dist/assistant-sandbox-linux-amd64 \
+              dist/assistant-sandbox-core-linux-amd64.bundle dist/*.whl dist/*.tgz dist/SBOM.txt dist/SHA256SUMS \
+              --verify-tag --generate-notes --draft
           else
             if ! jq -e --arg tag "$RELEASE_TAG" '
               length == 1 and .[0].draft and .[0].tag_name == $tag
@@ -66,7 +74,8 @@ jobs:
               echo "Refusing to modify an existing published release or ambiguous draft" >&2
               exit 1
             fi
-            gh release upload "$RELEASE_TAG" dist/assistant-sandbox-linux-amd64 dist/SBOM.txt dist/SHA256SUMS --clobber
+            gh release upload "$RELEASE_TAG" dist/assistant-sandbox-linux-amd64 \
+              dist/assistant-sandbox-core-linux-amd64.bundle dist/*.whl dist/*.tgz dist/SBOM.txt dist/SHA256SUMS --clobber
           fi
       - name: Download and verify release in an empty directory
         env:

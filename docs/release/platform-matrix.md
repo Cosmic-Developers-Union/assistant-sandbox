@@ -4,12 +4,12 @@
 
 | 宿主 | 客体架构目标 | 当前状态 |
 |---|---|---|
-| Linux amd64 | amd64 | 内嵌 UML 可运行，发布二进制有真实客体和 PTY 验收 |
+| Linux amd64 | amd64 | Rust 核心通过内嵌 UML 运行，CLI 与三个 SDK 有真实客体验收 |
 | Linux arm64 | arm64 | 待实现执行后端，CI 检查 Go 源码交叉构建 |
 | Windows | amd64、arm64 | 待实现执行后端，CI 检查 amd64 和 arm64 Go 源码交叉构建 |
 | macOS | amd64、arm64 | 待实现执行后端，CI 检查 amd64 和 arm64 Go 源码交叉构建 |
 | Android | amd64、arm64 | 待实现执行后端，CI 检查 arm64 Go 源码交叉构建 |
 
-`make release` 构建 Linux amd64 CLI，生成 SHA256 以及 Go 模块清单。发布工作流先建草稿，从发布服务重新下载产物，验证摘要、架构、版本，并用真实 PTY 验证 Bash 与 Node。CI 的交叉构建属于源码可移植性检查。
+`make release` 构建 Linux amd64 CLI、独立核心包、Python wheel 和 npm 包，并生成 SHA256 与依赖清单。发布工作流从草稿重新下载产物，验证摘要、架构、版本和核心包，再用真实 PTY 验证 Bash 与 Node。CI 的交叉构建属于源码可移植性检查。
 
 RISC-V 执行器及 Web/WASI 目标已退役。旧快照格式保留一次性数据导入。

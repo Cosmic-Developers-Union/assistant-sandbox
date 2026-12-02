@@ -77,6 +77,10 @@ func TestVMProductionCodeHasNoAmbientHostImports(t *testing.T) {
 
 		"filesystem/packagefs/packagefs.go": {"time": true},
 
+		// The public Go SDK invokes the trusted host-side Rust runner.
+		"sdk/go/runtime.go": {"os": true, "os/exec": true, "path/filepath": true, "syscall": true, "time": true},
+		"sdk/go/session.go": {"time": true},
+
 		"userland/toolcompat/goawk/interp/interp.go":   {"os": true, "math/rand": true},
 		"userland/toolcompat/goawk/interp/io.go":       {"os": true, "os/exec": true},
 		"userland/toolcompat/goawk/interp/iostream.go": {"os/exec": true, "syscall": true},

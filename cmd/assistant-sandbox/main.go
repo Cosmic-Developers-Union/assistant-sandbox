@@ -8,10 +8,9 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"runtime"
 
 	nativeshell "github.com/Cosmic-Developers-Union/assistant-sandbox/guest/native"
-	"github.com/Cosmic-Developers-Union/assistant-sandbox/platform/filesystem"
+	sandbox "github.com/Cosmic-Developers-Union/assistant-sandbox/sdk/go"
 	"github.com/spf13/pflag"
 	"golang.org/x/term"
 )
@@ -23,23 +22,10 @@ const (
 	guestWorkspace = guestHome + "/workspace"
 )
 
-type nativeCLIConfig struct {
-	shell          nativeshell.Shell
-	environment    map[string]string
-	command        string
-	session        bool
-	interactive    bool
-	work           bool
-	workspace      string
-	mountWorkspace bool
-	readOnly       bool
-	volumes        []diskMount
-	stdin          io.Reader
-	stdout         io.Writer
-	stderr         io.Writer
-}
-
 func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
+	if len(args) > 0 && args[0] == "exec" {
+		return runSDKCLI(ctx, args[1:], stdout, stderr)
+	}
 	if len(args) > 0 && args[0] == "bash" {
 		args = args[1:]
 	}
@@ -66,6 +52,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		return 1, err
 	}
 	if *help {
+		_, _ = fmt.Fprintln(stderr, "assistant-sandbox exec --help   并发执行命令")
 		flags.PrintDefaults()
 		return 0, nil
 	}
@@ -142,51 +129,39 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		*command = string(data)
 	}
 	interactive := !*work && *session && !*noPTY && terminalPair(stdin, stdout)
-	terminalName := "dumb"
+	mode := sandbox.ModeCommand
+	switch {
+	case *work:
+		mode = sandbox.ModeWork
+	case interactive:
+		mode = sandbox.ModeTerminal
+	case *session:
+		mode = sandbox.ModeScript
+	}
 	if interactive {
-		terminalName = os.Getenv("TERM")
-		if terminalName == "" || terminalName == "dumb" {
-			terminalName = "xterm-256color"
-		}
-	}
-	environmentMap := map[string]string{
-		"HOME": guestHome, "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin",
-		"LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "USER": "root", "LOGNAME": "root",
-		"TMPDIR": "/tmp", "SHELL": selectedShell.Program(), "TERM": terminalName,
-		"XDG_CONFIG_HOME":           guestHome + "/.config",
-		"XDG_DATA_HOME":             guestHome + "/.local/share",
-		"XDG_STATE_HOME":            guestHome + "/.local/state",
-		"XDG_CACHE_HOME":            guestHome + "/.cache",
-		"XDG_RUNTIME_DIR":           "/run/user/0",
-		"HISTFILE":                  guestHome + "/.local/state/bash/history",
-		"ASSISTANT_SANDBOX_BACKEND": "linux/amd64",
-	}
-	if selectedShell == nativeshell.Bash {
-		environmentMap["PS1"] = `sandbox:${PWD}\$ `
-	}
-	config := nativeCLIConfig{
-		shell: selectedShell, environment: environmentMap, command: *command,
-		session: *session, interactive: interactive, work: *work, workspace: workspace,
-		mountWorkspace: mountWorkspace, readOnly: *readOnly, volumes: volumes,
-		stdin: stdin, stdout: stdout, stderr: stderr,
-	}
-	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
-		return 1, fmt.Errorf("no Linux guest backend for %s/%s", runtime.GOOS, runtime.GOARCH)
-	}
-	var disk *filesystem.QCOWDisk
-	if diskPath != "" {
-		if mountWorkspace {
-			if err := validateDiskWorkspace(diskPath, workspace); err != nil {
-				return 1, err
-			}
-		}
-		disk, err = filesystem.OpenQCOWDisk(diskPath)
+		terminal := stdin.(*os.File)
+		state, err := term.MakeRaw(int(terminal.Fd()))
 		if err != nil {
 			return 1, err
 		}
-		defer func() { _ = disk.Close() }()
+		defer func() { _ = term.Restore(int(terminal.Fd()), state) }()
 	}
-	return runAMD64CLI(ctx, config, disk, memoryBytes, *verbose, *debug)
+	if interactive || *verbose {
+		_, _ = fmt.Fprintf(stderr, "assistant-sandbox %s (linux/amd64)\n", version)
+	}
+	if *debug {
+		_, _ = fmt.Fprintln(stderr, "debug: backend=linux/amd64 engine=uml")
+	}
+	r, err := cliRuntime()
+	if err != nil {
+		return 1, err
+	}
+	config := sandbox.Options{
+		Mode: mode, Shell: string(selectedShell), Script: *command, Term: os.Getenv("TERM"),
+		Directory: *dir, ReadOnly: *readOnly, System: diskPath,
+		Mounts: sdkMounts(volumes), MemoryMiB: memoryBytes >> 20, Debug: *debug,
+	}
+	return r.Run(ctx, config, stdin, stdout, stderr)
 }
 
 func validateDiskWorkspace(diskPath, workspace string) error {

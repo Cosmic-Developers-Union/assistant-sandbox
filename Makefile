@@ -2,21 +2,28 @@ PREFIX ?= $(HOME)/.local
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || printf dev)
 CLI_OUTPUT ?= assistant-sandbox
 GOLANGCI_LINT_VERSION := v2.14.0
+CARGO ?= cargo
+SDK_TARGET := x86_64-unknown-linux-gnu
+SDK_BIN_DIR := rust/target/$(SDK_TARGET)/release
 
 HOST_NODE ?= node
 HOST_PYTHON ?= python3
 PERF_OUTPUT ?= native-performance.json
 PERF_TRANSCRIPTS ?= native-performance-transcripts
 
-.PHONY: build guest-assets rootfs install release clean lint test toolchain offline-check getting-started perf-native
+.PHONY: build guest-assets rootfs install release clean lint test test-sdks toolchain offline-check getting-started perf-native
 
 build: guest-assets
-	CGO_ENABLED=0 go build -trimpath -ldflags "-X main.version=$(VERSION)" -o "$(CLI_OUTPUT)" ./cmd/assistant-sandbox
+	@set -e; output=$$(mktemp "$(CLI_OUTPUT).tmp.XXXXXX"); trap 'rm -f "$$output"' EXIT; \
+		CGO_ENABLED=0 go build -trimpath -ldflags "-X main.version=$(VERSION)" -o "$$output" ./cmd/assistant-sandbox; \
+		python3 rust/pack.py "$$output" "$(SDK_BIN_DIR)/assistant-sandbox-core" "$(SDK_BIN_DIR)/assistant-sandbox-guest-agent"; \
+		chmod 0755 "$$output"; mv -f "$$output" "$(CLI_OUTPUT)"
 
 guest-assets:
 	@sh guest/hostroot/build-assets.sh
-	@CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -buildvcs=false -trimpath -ldflags '-s -w' \
-		-o guest/hostroot/uml-work-amd64 ./guest/hostroot/work
+	@CARGO_TARGET_DIR="$(CURDIR)/rust/target" RUSTFLAGS='-C target-feature=+crt-static' \
+		$(CARGO) build --release --locked --workspace --manifest-path rust/Cargo.toml --target $(SDK_TARGET)
+	@python3 sdk/generate.py "$(SDK_BIN_DIR)/assistant-sandbox-core"
 
 rootfs:
 	sh guest/hostroot/build-uml-root.sh
@@ -35,8 +42,15 @@ clean:
 lint: guest-assets
 	golangci-lint run
 
-test: guest-assets
-	go test ./...
+test: build
+	ASSISTANT_SANDBOX_BUNDLE="$(abspath $(CLI_OUTPUT))" go test ./...
+	$(CARGO) test --locked --workspace --manifest-path rust/Cargo.toml
+	$(MAKE) test-sdks CLI_OUTPUT="$(CLI_OUTPUT)"
+
+test-sdks:
+	ASSISTANT_SANDBOX_BUNDLE="$(abspath $(CLI_OUTPUT))" PYTHONPATH=sdk/python/src \
+		python3 sdk/python/test_runtime.py
+	ASSISTANT_SANDBOX_BUNDLE="$(abspath $(CLI_OUTPUT))" node --test sdk/typescript/test.ts
 
 toolchain:
 	@expected=$$(sed -n 's/^go \([0-9.]*\)$$/\1/p' go.mod); actual=$$(go version | sed 's/^go version go//; s/ .*//'); if [ "$$actual" != "$$expected" ]; then echo "Go $$actual, want $$expected" >&2; exit 1; fi; echo "Go $$actual, golangci-lint $(GOLANGCI_LINT_VERSION)"

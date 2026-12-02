@@ -4,7 +4,7 @@ Assistant Sandbox 启动独立的 Linux 客体，默认使用 Debian 13（trixie
 
 ## 快速开始
 
-Linux amd64 源码构建需要 Go、Make 和 Docker。GitHub Actions 从源码生成镜像并构建发布二进制。
+Linux amd64 源码构建需要 Go、Rust、C 工具链、Python 3、Make 和 Docker。GitHub Actions 从源码生成镜像并构建发布产物。
 
 ```sh
 make build
@@ -14,7 +14,39 @@ make build
 
 默认进入 Bash，也可用 `--shell sh`。基础环境包含 Python（pip、venv 和开发头文件）、Node.js 与 npm，以及 GCC、G++、Make、pkg-config、TinyCC、Git、curl、SSH 客户端和 `ps`、`top` 等常用工具。用 `--no-pty --session` 从标准输入执行连续命令。
 
+`exec` 在同一客体内并发执行最多八段 Bash 脚本。每段脚本单独流式输出，多段脚本的输出带命令编号。
+
+```sh
+./assistant-sandbox exec --dir "$PWD" 'sleep 1; echo first' 'python3 --version'
+```
+
 `--work` 提供共享同一个工作区的 Shell 和 Linux 桌面，可接收 Responses API 的 Shell 与 Computer Use 调用。 [Work 会话](docs/runtime/work.md)
+
+## SDK
+
+Rust 核心负责客体启动、并发执行、工作区和 QCOW2。Go、Python、TypeScript SDK 共用同一核心和版本化会话协议，CLI 通过 Go SDK 使用它。构建时从 Rust 生成三种语言的会话配置类型和协议版本。
+
+| SDK | 入口 |
+| --- | --- |
+| Go | `github.com/Cosmic-Developers-Union/assistant-sandbox/sdk/go` |
+| Python | `assistant_sandbox.Runtime` |
+| TypeScript | `import { Runtime } from "assistant-sandbox"`（Node.js 22+） |
+
+三个 SDK 接收相同的核心包路径，例如发布产物 `assistant-sandbox-core-linux-amd64.bundle`。`make build` 生成的独立 CLI 也包含同一个核心包，可用于本地开发。
+
+```python
+from assistant_sandbox import Runtime
+
+with Runtime("assistant-sandbox-core-linux-amd64.bundle").open() as session:
+    a = session.exec("python3 --version")
+    b = session.exec("node --version")
+    for job in (a, b):
+        for event in job:
+            if event.type == "output":
+                print(job.id, event.stream, event.data.decode(), end="")
+```
+
+`make release` 生成 CLI、独立核心包、Python wheel 和 npm 包。构建发行包还需要 pip 和 Node.js。Go 模块随同一源码标签分发。
 
 ## 存储和目录
 

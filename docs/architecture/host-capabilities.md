@@ -21,12 +21,13 @@
 | 原生客体根文件系统 | `guest/hostroot`、`guest/hostroot/init/mounts.go`、`guest/hostroot/init/seccomp.go` | 只在 linux/amd64 嵌入固定归档，解包到有容量和 inode 上限的 tmpfs。可信 init 通过固定目录句柄组装挂载树、切换根目录，再清除 capabilities 并安装 seccomp。向 seccomp 与 Landlock 系统调用传入对应内核 ABI 结构 |
 | 原生出站代理 | `instance/native_egress_linux_amd64.go`、`guest/hostroot/init/netproxy.go` | 客体 HTTP 代理只访问私有 Unix socket；父进程按现有 EgressPolicy 逐地址/端口裁决后使用 HostNetwork 拨号，拒绝目标不触发宿主连接 |
 | 原生 PTY 与模型会话 | `instance/native_pty_linux_amd64.go`、`instance/native_model_linux_amd64.go` | 父进程只创建显式 PTY 与私有根内临时脚本；`os.Root` 限制共享文件系统，`crypto/rand` 仅生成不可见输出 marker，客体 Bash 在隔离 namespace 内执行 |
-| CLI 终端 | `cmd/assistant-sandbox/pty.go`、`native_linux_amd64.go`、`signals_*.go` | 仅把宿主 stdin/stdout 桥接为客体 PTY 或显式流文件；使用 `term` 切换 raw 模式、处理 SIGWINCH 并恢复终端，不读取宿主文件 |
-| x86-64 用户态内核 | `cmd/assistant-sandbox/uml_linux_amd64.go` | 在私有临时目录启动随构建分发的 UML 内核，以独立控制台管道桥接输入和输出。内核配置关闭宿主文件系统及联网驱动 |
-| Work 工具执行 | `guest/hostroot/work` | 该程序仅嵌入并启动于 UML 客体。Shell 进程、X11 输入、截图与超时控制使用客体 Linux 的资源，宿主侧只转发标准输入和输出 |
-| QCOW2 持久化 | `platform/filesystem/qcow.go` | 打开用户授权的磁盘路径。amd64 使用互斥锁保护原文件并直接同步块写入。首次创建使用同目录发布 |
-| amd64 工作区 | `platform/filesystem/share_linux_amd64.go` | 从授权的 `os.Root` 提供 9P 文件操作，按句柄限制设备和套接字打开 |
-| amd64 块设备与 APT | `cmd/assistant-sandbox/uml_block_linux_amd64.go`、`cmd/assistant-sandbox/uml_archive_linux_amd64.go` | 经继承的匿名套接字提供内存 QCOW2 和限定的 Debian 仓库访问 |
+| CLI 终端 | `cmd/assistant-sandbox/main.go`、`pty.go`、`signals_*.go` | 将宿主 stdin/stdout 传给 Go SDK，并在交互会话期间切换宿主终端到 raw 模式 |
+| x86-64 用户态内核 | `rust/core` | 在私有临时目录启动随构建分发的 UML 内核，以独立控制台和控制套接字桥接输入和输出。内核配置关闭宿主文件系统及联网驱动 |
+| 并发命令与 SDK | `sdk/go`、`sdk/python`、`sdk/typescript`、`rust/guest-agent` | 客户端从调用方提供的核心包启动 Rust 运行时。客体代理管理 Bash、进程组和逐条输出 |
+| Work 工具执行 | `rust/guest-agent/src/work.rs` | Shell、X11 输入、截图与超时控制使用 UML 客体的资源 |
+| QCOW2 持久化 | `rust/core/src/block.rs`、`rust/core/src/migration.rs` | 在授权路径上锁定原文件并同步块写入。旧快照在客体完成导入后才替换 |
+| amd64 工作区 | `rust/core/src/share.rs` | 从授权目录句柄解析 9P 路径。只打开普通文件和目录 |
+| Debian APT | `rust/core/src/archive.rs`、`rust/guest-agent/src/apt.rs` | 经继承的匿名套接字向指定 Debian 归档转发 GET 和 HEAD |
 | Debian APT 出口 | `cmd/assistant-sandbox/apt.go` | 通过指定回环端口转发 Debian 官方归档的 HTTP GET 与 HEAD。内置执行器只允许访问该出口 |
 | 扩展模块 | `vm/bridge.Bridge`、`capability.Set.Bridge` | 扩展调用必须经能力端口，不能取得宿主引用 |
 | 原生批量执行（受控 unsafe） | `executor/cpu/riscv64/batch.go`、`hot_cgo.go`、`vm/memory/table.go` | 仅把持锁期间的页数据/译码指令切片地址传给同进程批量解释器；调用期间锁覆盖生命周期，不读取宿主文件、网络、时钟或进程能力 |

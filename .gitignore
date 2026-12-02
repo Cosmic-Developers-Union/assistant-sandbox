@@ -9,7 +9,6 @@ __pycache__/
 /guest/hostroot/.assets-lock
 /guest/hostroot/archive_digest.go
 /guest/hostroot/uml-debian-amd64.index
-/guest/hostroot/uml-work-amd64
 /guest/hostroot/*.zst
 /guest/hostroot/*.zst.part*
 .tmp

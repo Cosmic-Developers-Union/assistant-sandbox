@@ -75,6 +75,8 @@ func (s *Selection) Close(ctx context.Context) error {
 }
 
 // Open creates a Linux backend when it can meet the requested capabilities.
+//
+// Deprecated: Use the Rust runtime through github.com/Cosmic-Developers-Union/assistant-sandbox/sdk/go.
 func Open(ctx context.Context, opts Options) (*Selection, error) {
 	return selectBackend(ctx, opts, probeNativeBackend, backendEnvironment{runtime.GOOS, runtime.GOARCH}, registeredNativeFactory())
 }

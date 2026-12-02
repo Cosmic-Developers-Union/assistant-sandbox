@@ -1,0 +1,17 @@
+{
+  "name": "assistant-sandbox",
+  "version": "0.1.0",
+  "description": "Node.js SDK for the Assistant Sandbox Rust runtime",
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": ["dist"],
+  "engines": { "node": ">=22" },
+  "scripts": { "build": "tsc -p tsconfig.json" },
+  "devDependencies": { "@types/node": "^22.18.0", "typescript": "^5.9.2" }
+}

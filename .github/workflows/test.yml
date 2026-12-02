@@ -21,14 +21,23 @@ jobs:
       - run: make toolchain
       - uses: ./.github/actions/guest-images
       - run: go mod tidy -diff
-      - run: go test -p 4 ./...
+      - run: make build
+      - run: ASSISTANT_SANDBOX_BUNDLE="$PWD/assistant-sandbox" go test -p 4 ./...
       - run: python3 -m unittest discover -s testdata/release -p 'test_perf_samples.py'
       - uses: golangci/golangci-lint-action@v9
         with:
           version: v2.14.0
           verify: true
           args: ./...
-      - run: make build
+      - run: cargo test --locked --workspace --manifest-path rust/Cargo.toml
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: npm ci --prefix sdk/typescript && npm run build --prefix sdk/typescript
+      - run: make test-sdks
       - name: Verify the bundled guest from a real PTY
         run: |
           PATH=/nonexistent /usr/bin/python3 testdata/release/pty-node-check.py \
