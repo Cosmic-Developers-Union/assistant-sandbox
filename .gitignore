@@ -13,3 +13,4 @@ __pycache__/
 /guest/hostroot/*.zst
 /guest/hostroot/*.zst.part*
 .tmp
+AGENTS.md
