@@ -11,6 +11,7 @@ import (
 	"runtime"
 
 	nativeshell "github.com/Cosmic-Developers-Union/assistant-sandbox/guest/native"
+	"github.com/Cosmic-Developers-Union/assistant-sandbox/internal/nanocli"
 	sandbox "github.com/Cosmic-Developers-Union/assistant-sandbox/sdk/go"
 	"github.com/spf13/pflag"
 	"golang.org/x/term"
@@ -28,7 +29,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		return runDesktop(ctx, args[1:], stdout, stderr)
 	}
 	if len(args) > 0 && args[0] == "nano" {
-		return runNano(ctx, args[1:], stdin, stdout, stderr)
+		return nanocli.Run(ctx, args[1:], terminalPair(stdin, stdout), stdin, stdout, stderr)
 	}
 	if len(args) > 0 && args[0] == "exec" {
 		return runSDKCLI(ctx, args[1:], stdout, stderr)

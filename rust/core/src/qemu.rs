@@ -10,7 +10,7 @@ use std::{
 
 use assistant_sandbox_protocol::{Launch, Mode};
 
-use crate::{archive, assets::Assets, boot, copy_output, invalid, stopped};
+use crate::{archive, assets::Assets, boot, collect_log, copy_output, invalid, stopped};
 
 const BOOT_TIMEOUT: Duration = Duration::from_secs(45);
 
@@ -90,7 +90,7 @@ pub fn run(assets: &Assets, launch: &Launch, memory: u32, scratch: &Path) -> io:
         ])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::from(File::create(path.join("qemu.log"))?));
+        .stderr(Stdio::piped());
     if let Some(firmware) = firmware_path(&program) {
         command.arg("-L").arg(firmware);
     }
@@ -98,7 +98,7 @@ pub fn run(assets: &Assets, launch: &Launch, memory: u32, scratch: &Path) -> io:
     if !terminal {
         command.args(["-serial", "null"]);
     }
-    command.args(["-serial", "file:kernel.log"]);
+    let kernel_log = Channel::add(&mut command, "kernel-log", true)?;
     let stderr = Channel::add(&mut command, "error", false)?;
     let control = Channel::add(&mut command, "control", false)?;
     let archive = Channel::add(&mut command, "archive", false)?;
@@ -110,8 +110,13 @@ pub fn run(assets: &Assets, launch: &Launch, memory: u32, scratch: &Path) -> io:
         attach_disk(&mut command, disk, index, index == 0);
     }
     let mut child = Machine::spawn(command)?;
+    let qemu_log = child.0.stderr.take().unwrap();
+    let qemu_log = thread::spawn(move || collect_log(qemu_log));
+    let mut kernel_log_worker = None;
     let result = (|| {
         let until = Instant::now() + BOOT_TIMEOUT;
+        let kernel_log = kernel_log.connect(&mut child.0, until)?;
+        kernel_log_worker = Some(thread::spawn(move || collect_log(kernel_log)));
         let stdout = stdout.connect(&mut child.0, until)?;
         let stderr = stderr.connect(&mut child.0, until)?;
         let mut control = BufReader::new(control.connect(&mut child.0, until)?);
@@ -167,15 +172,15 @@ pub fn run(assets: &Assets, launch: &Launch, memory: u32, scratch: &Path) -> io:
         outcome
     })();
     child.stop();
+    let qemu_log = qemu_log.join().unwrap_or_default();
+    let kernel_log =
+        kernel_log_worker.map_or_else(Vec::new, |worker| worker.join().unwrap_or_default());
     if launch.debug || result.is_err() {
-        let mut details = String::new();
-        for name in ["qemu.log", "kernel.log"] {
-            if let Ok(log) = File::open(path.join(name)) {
-                let mut bytes = Vec::new();
-                let _ = log.take(64 << 10).read_to_end(&mut bytes);
-                details.push_str(&String::from_utf8_lossy(&bytes));
-            }
-        }
+        let details = format!(
+            "{}{}",
+            String::from_utf8_lossy(&qemu_log),
+            String::from_utf8_lossy(&kernel_log)
+        );
         if !details.trim().is_empty() {
             if let Err(error) = result {
                 return Err(io::Error::other(format!("{error}\n{}", details.trim_end())));
@@ -334,7 +339,15 @@ fn line(
 ) -> io::Result<String> {
     let mut data = Vec::new();
     loop {
-        match reader.by_ref().take(32).read_until(b'\n', &mut data) {
+        let remaining = 32 - data.len();
+        if remaining == 0 {
+            return Err(io::Error::other("invalid QEMU control message"));
+        }
+        match reader
+            .by_ref()
+            .take(remaining as u64)
+            .read_until(b'\n', &mut data)
+        {
             Ok(0) => return Err(io::Error::other("QEMU closed its control channel")),
             Ok(_) if data.last() == Some(&b'\n') => {
                 return String::from_utf8(data[..data.len() - 1].to_vec())

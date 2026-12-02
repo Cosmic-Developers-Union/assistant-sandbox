@@ -15,6 +15,7 @@ import (
 
 var hostImportAllowlist = map[string]map[string]bool{
 	"os": {
+		"cmd/assistant-nano/main.go":                 true,
 		"cmd/assistant-sandbox/exec.go":              true,
 		"sdk/go/runtime.go":                          true,
 		"cmd/assistant-sandbox/main.go":              true,

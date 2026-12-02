@@ -18,7 +18,7 @@ use crate::{
     archive,
     assets::Assets,
     block::{self, Disk},
-    boot, copy_output,
+    boot, collect_log, copy_output,
     migration::Migration,
     share, stopped,
 };
@@ -121,7 +121,7 @@ pub fn run(assets: &Assets, launch: &Launch, memory: u32, scratch: &Path) -> io:
 
     let mut child = Kernel(launch_kernel(kernel, passed)?);
     let kernel_stderr = child.0.stderr.take().unwrap();
-    let kernel_log = thread::spawn(move || collect_kernel_log(kernel_stderr));
+    let kernel_log = thread::spawn(move || collect_log(kernel_stderr));
     let block = block
         .into_iter()
         .map(|(host, disk)| thread::spawn(move || block::serve(host, disk)))
@@ -179,21 +179,6 @@ pub fn run(assets: &Assets, launch: &Launch, memory: u32, scratch: &Path) -> io:
         io::stderr().write_all(&log)?;
     }
     Ok(status)
-}
-
-fn collect_kernel_log(mut reader: impl Read) -> Vec<u8> {
-    let mut kept = Vec::new();
-    let mut buffer = [0; 8192];
-    while let Ok(count) = reader.read(&mut buffer) {
-        if count == 0 {
-            break;
-        }
-        kept.extend_from_slice(&buffer[..count]);
-        if kept.len() > 64 << 10 {
-            kept.drain(..kept.len() - (64 << 10));
-        }
-    }
-    kept
 }
 
 fn channel(

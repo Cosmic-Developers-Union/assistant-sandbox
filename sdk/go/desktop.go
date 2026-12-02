@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -19,7 +20,7 @@ type Desktop struct {
 	lock    sync.Mutex
 	once    sync.Once
 	waitErr error
-	closed  bool
+	closed  atomic.Bool
 }
 
 // Point describes a position in guest pixels.
@@ -98,7 +99,7 @@ func (d *Desktop) Frame(ctx context.Context, actions ...DesktopAction) ([]byte, 
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if d.closed {
+	if d.closed.Load() {
 		return nil, errors.New("desktop is closed")
 	}
 	if len(actions) > 64 {
@@ -138,10 +139,8 @@ func (d *Desktop) read(expected string) ([]byte, error) {
 // Destroy shuts down the desktop and releases the sandbox.
 func (d *Desktop) Destroy() error {
 	d.once.Do(func() {
-		d.lock.Lock()
-		d.closed = true
+		d.closed.Store(true)
 		_ = d.input.Close()
-		d.lock.Unlock()
 		wait := make(chan error, 1)
 		go func() {
 			_, err := d.process.wait()

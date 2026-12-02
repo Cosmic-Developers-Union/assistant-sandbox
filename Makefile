@@ -1,6 +1,7 @@
 PREFIX ?= $(HOME)/.local
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || printf dev)
 CLI_OUTPUT ?= assistant-sandbox
+NANO_OUTPUT ?= dist/assistant-nano$(shell go env GOEXE)
 GOLANGCI_LINT_VERSION := v2.14.0
 CARGO ?= cargo
 SDK_TARGET := x86_64-unknown-linux-gnu
@@ -11,7 +12,7 @@ HOST_PYTHON ?= python3
 PERF_OUTPUT ?= native-performance.json
 PERF_TRANSCRIPTS ?= native-performance-transcripts
 
-.PHONY: build guest-assets rootfs install release windows nano-web clean lint test test-sdks toolchain offline-check getting-started perf-native
+.PHONY: build guest-assets rootfs install release windows nano nano-web clean lint test test-sdks toolchain offline-check getting-started perf-native
 
 build: guest-assets
 	@set -e; output=$$(mktemp "$(CLI_OUTPUT).tmp.XXXXXX"); trap 'rm -f "$$output"' EXIT; \
@@ -37,7 +38,7 @@ release:
 
 # Build a self-contained Windows amd64 executable from Linux.
 windows: guest-assets
-	@RUSTFLAGS='-C target-feature=+crt-static' $(CARGO) xwin build --release --locked \
+	@CARGO_TARGET_DIR="$(CURDIR)/rust/target" RUSTFLAGS='-C target-feature=+crt-static' $(CARGO) xwin build --release --locked \
 		--manifest-path rust/Cargo.toml --target x86_64-pc-windows-msvc -p assistant-sandbox-core
 	@mkdir -p dist
 	@set -e; stage=$$(mktemp -d dist/.windows.XXXXXX); trap 'rm -rf "$$stage"' EXIT; \
@@ -48,6 +49,10 @@ windows: guest-assets
 		rust/target/x86_64-pc-windows-msvc/release/assistant-sandbox-core.exe \
 		"$(SDK_BIN_DIR)/assistant-sandbox-guest-agent" --qemu "$$stage/qemu.tar.gz"; \
 		mv -f "$$stage/assistant-sandbox.exe" dist/assistant-sandbox-windows-amd64.exe
+
+nano:
+	mkdir -p "$(dir $(NANO_OUTPUT))"
+	CGO_ENABLED=0 go build -trimpath -o "$(NANO_OUTPUT)" ./cmd/assistant-nano
 
 nano-web:
 	mkdir -p dist/nano-web

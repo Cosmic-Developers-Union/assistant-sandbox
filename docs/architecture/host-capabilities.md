@@ -21,6 +21,7 @@
 | 原生客体根文件系统 | `guest/hostroot`、`guest/hostroot/init/mounts.go`、`guest/hostroot/init/seccomp.go` | 只在 linux/amd64 嵌入固定归档，解包到有容量和 inode 上限的 tmpfs。可信 init 通过固定目录句柄组装挂载树、切换根目录，再清除 capabilities 并安装 seccomp。向 seccomp 与 Landlock 系统调用传入对应内核 ABI 结构 |
 | 原生出站代理 | `instance/native_egress_linux_amd64.go`、`guest/hostroot/init/netproxy.go` | 客体 HTTP 代理只访问私有 Unix socket；父进程按现有 EgressPolicy 逐地址/端口裁决后使用 HostNetwork 拨号，拒绝目标不触发宿主连接 |
 | 原生 PTY 与模型会话 | `instance/native_pty_linux_amd64.go`、`instance/native_model_linux_amd64.go` | 父进程只创建显式 PTY 与私有根内临时脚本；`os.Root` 限制共享文件系统，`crypto/rand` 仅生成不可见输出 marker，客体 Bash 在隔离 namespace 内执行 |
+| Nano CLI 终端 | `cmd/assistant-nano/main.go` | 把调用者的 stdin、stdout 和 stderr 传给 Nano，不访问宿主工作区 |
 | CLI 终端 | `cmd/assistant-sandbox/main.go`、`pty.go`、`signals_*.go` | 将宿主 stdin/stdout 传给 Go SDK，并在交互会话期间切换宿主终端到 raw 模式 |
 | 桌面预览 | `cmd/assistant-sandbox/desktop.go` | 宿主在随机回环端口提供桌面界面。会话路径使用随机令牌。浏览器输入通过 SDK 送往客体显示服务 |
 | x86-64 用户态内核 | `rust/core` | 在私有临时目录启动随构建分发的 UML 内核，以独立控制台和控制套接字桥接输入和输出。内核配置关闭宿主文件系统及联网驱动 |

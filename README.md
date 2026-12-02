@@ -32,7 +32,7 @@ make build
 
 `desktop` 启动真实 Debian 图形会话，并打印可操作的本地浏览器地址。页面支持点击、拖动、滚动和键盘输入。核心的桌面入口提供屏幕和输入事件。Responses 工具调用由客体代理中的适配器处理。
 
-Nano 为 Windows、macOS、Linux 和 Web 提供 Bash 兼容解释器、内置命令和虚拟文件系统。Nano 可以在各端运行同一套脚本和文件操作。`make nano-web` 生成 `dist/nano-web`，通过 localhost 或 HTTPS 提供该目录即可打开浏览器终端。页面可将工作区快照保存到浏览器存储。
+Nano 为 Windows、macOS、Linux 和 Web 提供 Bash 兼容解释器、内置命令和虚拟文件系统。Nano 可以在各端运行同一套脚本和文件操作。`make nano` 生成独立的 `dist/assistant-nano`，构建只需要 Go。`make nano-web` 生成 `dist/nano-web`，通过 localhost 或 HTTPS 提供该目录即可打开浏览器终端。页面可将工作区快照保存到浏览器存储。
 
 Windows amd64 构建使用 `make windows`。在 Linux 构建机安装 `cargo-xwin`、Clang、LLVM、7-Zip 与 `x86_64-pc-windows-msvc` Rust target 后，产物位于 `dist/assistant-sandbox-windows-amd64.exe`。下载的 [QEMU 运行文件](https://qemu.weilnetz.de/w64/2026/) 从 [发行者源码](https://repo.or.cz/qemu/ar7.git) 构建。Windows 使用独立 QCOW2 磁盘保存数据，宿主目录共享仍待实现。
 

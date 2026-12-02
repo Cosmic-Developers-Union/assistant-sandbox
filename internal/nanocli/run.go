@@ -1,4 +1,4 @@
-package main
+package nanocli
 
 import (
 	"bufio"
@@ -11,8 +11,8 @@ import (
 	"github.com/spf13/pflag"
 )
 
-func runNano(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) (code int, err error) {
-	flags := pflag.NewFlagSet("assistant-sandbox nano", pflag.ContinueOnError)
+func Run(ctx context.Context, args []string, interactive bool, stdin io.Reader, stdout, stderr io.Writer) (code int, err error) {
+	flags := pflag.NewFlagSet("assistant-nano", pflag.ContinueOnError)
 	flags.SetOutput(stderr)
 	script := flags.StringP("command", "c", "", "Run a Bash-compatible script")
 	if err := flags.Parse(args); err != nil {
@@ -22,7 +22,7 @@ func runNano(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 		return 2, err
 	}
 	if flags.NArg() != 0 {
-		return 2, errors.New("usage: assistant-sandbox nano [-c SCRIPT]")
+		return 2, errors.New("usage: assistant-nano [-c SCRIPT]")
 	}
 	sandbox, err := nano.Create(ctx)
 	if err != nil {
@@ -32,7 +32,7 @@ func runNano(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 	if flags.Changed("command") {
 		return sandbox.Run(ctx, script, stdin, stdout, stderr)
 	}
-	if !terminalPair(stdin, stdout) {
+	if !interactive {
 		return sandbox.Run(ctx, nil, stdin, stdout, stderr)
 	}
 

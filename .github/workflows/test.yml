@@ -53,8 +53,8 @@ jobs:
           ./assistant-sandbox exec --engine qemu --memory 768m 'printf exec-ok' | grep -x exec-ok
       - name: Verify Nano
         run: |
-          ./assistant-sandbox nano -c 'echo value > sample; cat sample | grep value' | grep -x value
-          make nano-web
+          make nano nano-web
+          ./dist/assistant-nano -c 'echo value > sample; cat sample | grep value' | grep -x value
       - name: Check release downloads
         run: |
           GOOS=darwin GOARCH=arm64 sh testdata/release/build-release.sh "${RUNNER_TEMP}/dist" ci

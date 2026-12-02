@@ -193,6 +193,21 @@ fn disk_path(path: &Path) -> io::Result<PathBuf> {
     Ok(directory.canonicalize()?.join(name))
 }
 
+fn collect_log(mut reader: impl Read) -> Vec<u8> {
+    let mut kept = Vec::new();
+    let mut buffer = [0; 8192];
+    while let Ok(count) = reader.read(&mut buffer) {
+        if count == 0 {
+            break;
+        }
+        kept.extend_from_slice(&buffer[..count]);
+        if kept.len() > 64 << 10 {
+            kept.drain(..kept.len() - (64 << 10));
+        }
+    }
+    kept
+}
+
 fn copy_output(mut reader: impl Read, mut writer: impl Write) -> io::Result<()> {
     let mut buffer = [0; 16 << 10];
     loop {
