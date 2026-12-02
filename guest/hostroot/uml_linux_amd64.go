@@ -43,6 +43,9 @@ var umlData []byte
 //go:embed uml-apt-relay-amd64.zst
 var umlRelay []byte
 
+//go:embed uml-work-amd64
+var umlWork []byte
+
 func UMLRoot() (*qcowfs.Image, error) {
 	parts, err := openImageParts(umlDebian, "uml-debian-amd64.qcow2.zst.part*")
 	if err != nil {
@@ -114,7 +117,7 @@ func WriteUMLRuntime(loader, libc io.Writer) error {
 }
 
 // WriteUMLInitramfs writes the early boot environment and session script.
-func WriteUMLInitramfs(ctx context.Context, destination io.Writer, session, systemFilesystem string, imported []byte) error {
+func WriteUMLInitramfs(ctx context.Context, destination io.Writer, session, systemFilesystem string, imported []byte, work bool) error {
 	image := &newcArchive{destination: destination}
 	for _, dir := range []string{"bin", "dev", "root", "lower", "state"} {
 		if err := image.add(dir, 0o040755, 0, 0, 0, nil); err != nil {
@@ -138,6 +141,11 @@ func WriteUMLInitramfs(ctx context.Context, destination io.Writer, session, syst
 			return err
 		}
 		if err := image.add(tool.name, 0o100755, int64(len(data)), 0, 0, bytes.NewReader(data)); err != nil {
+			return err
+		}
+	}
+	if work {
+		if err := image.add("assistant-work", 0o100755, int64(len(umlWork)), 0, 0, bytes.NewReader(umlWork)); err != nil {
 			return err
 		}
 	}
@@ -192,6 +200,9 @@ fi
 /bin/busybox cp /assistant-session /root/run/assistant-sandbox/session
 /bin/busybox cp /bin/busybox /root/run/assistant-sandbox/busybox
 /bin/busybox cp /assistant-apt /root/run/assistant-sandbox/apt-relay
+if [ -f /assistant-work ]; then
+    /bin/busybox cp /assistant-work /root/run/assistant-sandbox/work
+fi
 /bin/busybox mkdir -p /root/run/terminfo/x
 /bin/busybox cp /xterm-ghostty /root/run/terminfo/x/xterm-ghostty
 export TERMINFO_DIRS=/run/terminfo:

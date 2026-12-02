@@ -9,7 +9,7 @@ concurrency:
 jobs:
   release:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 105
     env:
       GOFLAGS: -p=2
       GOMEMLIMIT: 768MiB
@@ -44,6 +44,7 @@ jobs:
             echo "等待 Test 工作流完成(当前: ${status:-尚未注册})…"
             sleep 60
           done
+      - uses: ./.github/actions/guest-images
       - name: Build release CLIs and SBOM
         shell: bash
         run: sh testdata/release/build-release.sh dist "${GITHUB_REF_NAME}"
@@ -83,6 +84,8 @@ jobs:
           download="$RUNNER_TEMP/release-download"
           PATH=/nonexistent /usr/bin/python3 testdata/release/pty-node-check.py \
             "$download/assistant-sandbox-linux-amd64" "$RUNNER_TEMP/release-pty/guest.log"
+          PATH=/nonexistent /usr/bin/python3 testdata/release/work-check.py \
+            "$download/assistant-sandbox-linux-amd64"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

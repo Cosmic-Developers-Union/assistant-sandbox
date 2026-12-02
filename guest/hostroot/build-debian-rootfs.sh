@@ -11,8 +11,12 @@ case "$1" in
 esac
 
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-1764547200}"
-mmdebstrap --variant=minbase --architectures="$arch" --components=main \
+packages=bash,build-essential,busybox-static,ca-certificates,curl,file,git,iproute2,jq,less
+packages="$packages,nodejs,npm,openssh-client,pkgconf,procps,python3,python3-dev,python3-pip,python3-venv"
+packages="$packages,tcc,unzip,xz-utils,zip,zstd"
+packages="$packages,dbus-x11,firefox-esr,fonts-dejavu,imagemagick,mousepad,openbox,xauth,xdotool,xterm,xvfb"
+mmdebstrap --mode=fakechroot --variant=minbase --architectures="$arch" --components=main \
     --dpkgopt='force-unsafe-io' \
-    --include=bash,busybox-static,ca-certificates,git,iproute2,libc6-dev,nodejs,npm,procps,python3,tcc \
+    --include="$packages" \
     '--customize-hook=rm -f "$1/etc/hostname" "$1/etc/resolv.conf"' \
     trixie "$2" http://deb.debian.org/debian

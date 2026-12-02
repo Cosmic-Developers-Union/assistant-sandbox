@@ -8,10 +8,15 @@ HOST_PYTHON ?= python3
 PERF_OUTPUT ?= native-performance.json
 PERF_TRANSCRIPTS ?= native-performance-transcripts
 
-.PHONY: build rootfs install release clean lint test toolchain offline-check getting-started perf-native
+.PHONY: build guest-assets rootfs install release clean lint test toolchain offline-check getting-started perf-native
 
-build:
+build: guest-assets
 	CGO_ENABLED=0 go build -trimpath -ldflags "-X main.version=$(VERSION)" -o "$(CLI_OUTPUT)" ./cmd/assistant-sandbox
+
+guest-assets:
+	@sh guest/hostroot/build-assets.sh
+	@CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -buildvcs=false -trimpath -ldflags '-s -w' \
+		-o guest/hostroot/uml-work-amd64 ./guest/hostroot/work
 
 rootfs:
 	sh guest/hostroot/build-uml-root.sh
@@ -27,10 +32,10 @@ clean:
 	rm -f assistant-sandbox assistant-sandbox.exe
 	rm -rf dist
 
-lint:
+lint: guest-assets
 	golangci-lint run
 
-test:
+test: guest-assets
 	go test ./...
 
 toolchain:

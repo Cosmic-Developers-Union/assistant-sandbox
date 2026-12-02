@@ -4,13 +4,17 @@ Assistant Sandbox 启动独立的 Linux 客体，默认使用 Debian 13（trixie
 
 ## 快速开始
 
+Linux amd64 源码构建需要 Go、Make 和 Docker。GitHub Actions 从源码生成镜像并构建发布二进制。
+
 ```sh
 make build
 ./assistant-sandbox
 ./assistant-sandbox --dir "$PWD" -c 'pwd; cat /etc/os-release; df -hT "$PWD"'
 ```
 
-默认进入 Bash，也可用 `--shell sh`。基础环境包含 APT、GNU coreutils、Git、Python、Node.js、npm、TinyCC，以及 `ps` 和 `top`。用 `--no-pty --session` 从标准输入执行连续命令。
+默认进入 Bash，也可用 `--shell sh`。基础环境包含 Python（pip、venv 和开发头文件）、Node.js 与 npm，以及 GCC、G++、Make、pkg-config、TinyCC、Git、curl、SSH 客户端和 `ps`、`top` 等常用工具。用 `--no-pty --session` 从标准输入执行连续命令。
+
+`--work` 提供共享同一个工作区的 Shell 和 Linux 桌面，可接收 Responses API 的 Shell 与 Computer Use 调用。 [Work 会话](docs/runtime/work.md)
 
 ## 存储和目录
 

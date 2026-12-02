@@ -1,0 +1,19 @@
+name: Build Linux guest images
+description: Generate the guest images from Debian packages and kernel source
+runs:
+  using: composite
+  steps:
+    - id: inputs
+      shell: bash
+      run: echo "id=$(sh guest/hostroot/build-assets.sh --print-id)" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache@v4
+      with:
+        key: guest-linux-amd64-${{ steps.inputs.outputs.id }}
+        path: |
+          guest/hostroot/.assets-id
+          guest/hostroot/*.zst
+          guest/hostroot/*.zst.part*
+          guest/hostroot/uml-debian-amd64.index
+          guest/hostroot/archive_digest.go
+    - shell: bash
+      run: make guest-assets

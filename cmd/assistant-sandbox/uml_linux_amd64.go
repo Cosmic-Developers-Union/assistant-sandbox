@@ -34,7 +34,7 @@ func runAMD64CLI(ctx context.Context, cfg nativeCLIConfig, disk *filesystem.QCOW
 		return 1, err
 	}
 	defer func() { _ = os.RemoveAll(work) }()
-	if err := writeUMLBootFiles(ctx, work, umlInit(cfg, disks), disks); err != nil {
+	if err := writeUMLBootFiles(ctx, work, cfg, disks); err != nil {
 		return 1, err
 	}
 
@@ -294,7 +294,7 @@ func runAMD64CLI(ctx context.Context, cfg nativeCLIConfig, disk *filesystem.QCOW
 	return 0, nil
 }
 
-func writeUMLBootFiles(ctx context.Context, work, init string, disks *umlDisks) error {
+func writeUMLBootFiles(ctx context.Context, work string, cfg nativeCLIConfig, disks *umlDisks) error {
 	kernel, err := os.OpenFile(filepath.Join(work, "linux"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o700) //nolint:gosec // Owner-only executable in a private directory.
 	if err != nil {
 		return err
@@ -319,7 +319,7 @@ func writeUMLBootFiles(ctx context.Context, work, init string, disks *umlDisks) 
 		return err
 	}
 	writer := bufio.NewWriterSize(image, 128<<10)
-	return errors.Join(hostroot.WriteUMLInitramfs(ctx, writer, init, disks.systemFilesystem, disks.imported), writer.Flush(), image.Close())
+	return errors.Join(hostroot.WriteUMLInitramfs(ctx, writer, umlInit(cfg, disks), disks.systemFilesystem, disks.imported, cfg.work), writer.Flush(), image.Close())
 }
 
 func umlInit(cfg nativeCLIConfig, disks *umlDisks) string {
@@ -385,6 +385,21 @@ export http_proxy=http://127.0.0.1:18443
 `)
 	}
 	init.WriteString("set +e\n")
+	if cfg.work {
+		init.WriteString("dbus-run-session -- /run/assistant-sandbox/work </dev/assistant-input >/dev/tty1 2>/dev/tty2")
+	} else {
+		writeShellCommand(&init, cfg)
+	}
+	init.WriteString(`
+code=$?
+bb sync
+printf '%s\n' "$code" >/proc/exitcode
+bb poweroff -f
+`)
+	return init.String()
+}
+
+func writeShellCommand(init *strings.Builder, cfg nativeCLIConfig) {
 	if cfg.interactive {
 		init.WriteString("bb setsid -c ")
 	}
@@ -399,13 +414,6 @@ export http_proxy=http://127.0.0.1:18443
 	} else {
 		init.WriteString(" -c " + umlQuote(cfg.command) + " </dev/null >/dev/tty1 2>/dev/tty2")
 	}
-	init.WriteString(`
-code=$?
-bb sync
-printf '%s\n' "$code" >/proc/exitcode
-bb poweroff -f
-`)
-	return init.String()
 }
 
 func umlQuote(value string) string {

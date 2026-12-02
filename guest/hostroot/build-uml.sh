@@ -6,10 +6,10 @@ export LC_ALL=C
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 work=$(mktemp -d "${TMPDIR:-/tmp}/assistant-uml-build.XXXXXX")
 trap 'rm -rf "$work"' EXIT
-source_url=https://deb.debian.org/debian/pool/main/l/linux/linux-source-6.12_6.12.117-1_all.deb
+source_url=https://snapshot.debian.org/file/ddb56462304b35962000df021cd2cd9619ad1793
 source_deb=${1:-"$work/linux-source.deb"}
 if [ "$#" -eq 0 ]; then
-    curl -fsSL "$source_url" -o "$source_deb"
+    curl -fsSL --retry 3 "$source_url" -o "$source_deb"
 fi
 printf '%s  %s\n' 9141325315c7f1eca682113d185a8c77c82814aa6e32f7e127e61d6106403835 "$source_deb" | sha256sum -c -
 dpkg-deb -x "$source_deb" "$work/package"

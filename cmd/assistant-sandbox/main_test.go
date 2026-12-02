@@ -136,7 +136,15 @@ func TestCLIDevelopmentTools(t *testing.T) {
 	defer cancel()
 	script := `set -eu
 python3 -c 'print("python-ok")'
+python3 -m venv /tmp/assistant-venv
+/tmp/assistant-venv/bin/python -m pip --version >/dev/null
+pkg-config --exists python3
 node -e 'process.stdout.write("node-ok\n")'
+npm --version >/dev/null
+test -r /usr/include/node/node_api.h
+for tool in curl file jq less ssh unzip xz zip zstd; do
+    command -v "$tool" >/dev/null
+done
 git --version >/dev/null
 mkdir -p /root/workspace/repo
 cd /root/workspace/repo
@@ -155,8 +163,12 @@ top -b -n 1 >/tmp/top.txt
 grep -q '^top -' /tmp/top.txt
 cd /root/workspace
 printf 'int main(void){return 0;}\n' > /root/workspace/dev.c
-tcc -o /root/workspace/dev /root/workspace/dev.c
-/root/workspace/dev
+tcc -o dev-tcc dev.c
+./dev-tcc
+printf 'all:\n\t$(CC) -o dev-c dev.c\n\t$(CXX) -x c++ -o dev-cxx dev.c\n' > Makefile
+make --silent CC=gcc CXX=g++
+./dev-c
+./dev-cxx
 printf 'tools-ok\n'`
 	output, diagnostic := &bytes.Buffer{}, &bytes.Buffer{}
 	code, err := run(ctx, []string{"--dir", dir, "-c", script}, strings.NewReader(""), output, diagnostic)

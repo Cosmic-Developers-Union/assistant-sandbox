@@ -17,7 +17,11 @@ func TestVMProductionCodeHasNoAmbientHostImports(t *testing.T) {
 		"platform/filesystem/share_linux_amd64.go": {"os": true, "syscall": true, "time": true},
 		"guest/hostroot/buildimage/main.go":        {"os": true},
 		"guest/hostroot/aptrelay/main.go":          {"os": true, "net": true, "time": true},
-		"platform/filesystem/qcow.go":              {"os": true, "path/filepath": true},
+		// Work processes run inside UML and only use guest Linux resources.
+		"guest/hostroot/work/main.go":    {"os": true},
+		"guest/hostroot/work/desktop.go": {"os": true, "os/exec": true, "time": true},
+		"guest/hostroot/work/shell.go":   {"os": true, "os/exec": true, "syscall": true, "time": true},
+		"platform/filesystem/qcow.go":    {"os": true, "path/filepath": true},
 
 		"platform/filesystem/accesstime_linux.go": {"syscall": true},
 

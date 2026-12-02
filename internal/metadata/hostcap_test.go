@@ -37,6 +37,9 @@ var hostImportAllowlist = map[string]map[string]bool{
 		"userland/toolcompat/goawk/interp/interp.go":       true,
 		"userland/toolcompat/goawk/interp/io.go":           true,
 		"guest/hostroot/aptrelay/main.go":                  true,
+		"guest/hostroot/work/main.go":                      true,
+		"guest/hostroot/work/desktop.go":                   true,
+		"guest/hostroot/work/shell.go":                     true,
 		"guest/hostroot/buildimage/main.go":                true,
 		"platform/filesystem/share_linux_amd64.go":         true,
 		"cmd/assistant-sandbox/uml_archive_linux_amd64.go": true,
@@ -45,6 +48,8 @@ var hostImportAllowlist = map[string]map[string]bool{
 	},
 	"os/exec": {
 		"cmd/assistant-sandbox/uml_linux_amd64.go":     true,
+		"guest/hostroot/work/desktop.go":               true,
+		"guest/hostroot/work/shell.go":                 true,
 		"instance/native_probe_linux.go":               true,
 		"instance/native_storage_linux_amd64.go":       true,
 		"userland/toolcompat/goawk/interp/io.go":       true,
@@ -55,6 +60,7 @@ var hostImportAllowlist = map[string]map[string]bool{
 		"cmd/assistant-sandbox/signals_unix.go":          true,
 		"cmd/assistant-sandbox/uml_linux_amd64.go":       true,
 		"guest/hostroot/init/netproxy.go":                true,
+		"guest/hostroot/work/shell.go":                   true,
 		"instance/native_linux_amd64.go":                 true,
 		"instance/native_storage_linux_amd64.go":         true,
 		"platform/filesystem/accesstime_linux.go":        true,
@@ -101,6 +107,8 @@ var processLaunchAllowlist = map[string]bool{
 	"instance/native_linux_amd64.go":           true,
 	"instance/native_storage_linux_amd64.go":   true,
 	"guest/hostroot/init/netproxy.go":          true,
+	"guest/hostroot/work/desktop.go":           true,
+	"guest/hostroot/work/shell.go":             true,
 	"userland/toolcompat/goawk/interp/io.go":   true, "userland/toolcompat/goawk/interp/iostream.go": true,
 }
 

@@ -29,6 +29,7 @@ type nativeCLIConfig struct {
 	command        string
 	session        bool
 	interactive    bool
+	work           bool
 	workspace      string
 	mountWorkspace bool
 	readOnly       bool
@@ -54,6 +55,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	readOnly := flags.Bool("read-only", false, "以只读方式挂载宿主工作区")
 	allowGuestRWX := flags.Bool("allow-guest-rwx", true, "允许客体 JIT 使用可写可执行页（当前后端要求启用）")
 	session := flags.Bool("session", false, "从 stdin 运行 shell 并保持同一 VM 会话")
+	work := flags.Bool("work", false, "通过标准输入输出处理 Responses Shell 和 Computer Use 工具调用")
 	dryRun := flags.Bool("dry-run", false, "显示执行配置")
 	debug := flags.Bool("debug", false, "输出调试信息")
 	verbose := flags.Bool("verbose", false, "显示版本和实际执行后端")
@@ -76,6 +78,9 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	}
 	if *readOnly && *dir == "" {
 		return 1, errors.New("--read-only requires --dir")
+	}
+	if *work && (flags.Changed("command") || flags.Changed("shell")) {
+		return 1, errors.New("--work cannot be combined with --command or --shell")
 	}
 	switch *backendName {
 	case "auto", "linux/amd64":
@@ -126,7 +131,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	// 终端里的裸 `assistant-sandbox` 不能把 stdin 读到 EOF:用户会
 	// 输入命令但永远没有 EOF,表现为卡住。交互终端自动进入逐行会话;
 	// 管道/文件输入仍保留“无 -c 时读取完整脚本”的语义。
-	if !*session && *command == "" && stdinIsTerminal(stdin) {
+	if *work || (!*session && *command == "" && stdinIsTerminal(stdin)) {
 		*session = true
 	}
 	if *command == "" && !*session {
@@ -136,7 +141,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		}
 		*command = string(data)
 	}
-	interactive := *session && !*noPTY && terminalPair(stdin, stdout)
+	interactive := !*work && *session && !*noPTY && terminalPair(stdin, stdout)
 	terminalName := "dumb"
 	if interactive {
 		terminalName = os.Getenv("TERM")
@@ -161,7 +166,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	}
 	config := nativeCLIConfig{
 		shell: selectedShell, environment: environmentMap, command: *command,
-		session: *session, interactive: interactive, workspace: workspace,
+		session: *session, interactive: interactive, work: *work, workspace: workspace,
 		mountWorkspace: mountWorkspace, readOnly: *readOnly, volumes: volumes,
 		stdin: stdin, stdout: stdout, stderr: stderr,
 	}

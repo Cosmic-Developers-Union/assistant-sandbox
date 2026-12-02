@@ -1,6 +1,6 @@
 # 快速开始
 
-在 Linux amd64 上，使用 `go.mod` 指定的 Go 版本执行以下命令。
+在 Linux amd64 上安装 Go、Make 和 Docker，再执行以下命令。首次构建会生成客体内核和 Debian 镜像。
 
 ```sh
 make build

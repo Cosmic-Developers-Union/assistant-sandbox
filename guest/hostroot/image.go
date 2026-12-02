@@ -20,8 +20,8 @@ import (
 )
 
 const (
-	maxArchiveBytes = 1 << 30
-	maxFileBytes    = 128 << 20
+	maxArchiveBytes = 2 << 30
+	maxFileBytes    = 256 << 20
 )
 
 var (
@@ -109,6 +109,8 @@ func walkArchive(ctx context.Context, archive []byte, visit func(string, *tar.He
 		"usr/lib/assistant-sandbox/assistant-init": false, "usr/lib/x86_64-linux-gnu/libc.so.6": false,
 		"usr/bin/git": false, "usr/bin/npm": false, "usr/bin/tcc": false,
 		"usr/bin/apt": false, "usr/bin/ps": false, "usr/bin/top": false,
+		"usr/bin/gcc": false, "usr/bin/g++": false, "usr/bin/make": false,
+		"usr/bin/pip3": false, "usr/bin/pkg-config": false, "usr/bin/curl": false,
 	}
 
 	var total int64
