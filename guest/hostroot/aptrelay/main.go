@@ -61,7 +61,7 @@ func main() {
 			}
 		}),
 	}
-	if err := os.WriteFile("/run/assistant-apt-ready", nil, 0o600); err != nil {
+	if err := os.WriteFile("/run/assistant-sandbox/apt-ready", nil, 0o600); err != nil {
 		log.Fatal(err)
 	}
 	log.Fatal(server.Serve(listener))

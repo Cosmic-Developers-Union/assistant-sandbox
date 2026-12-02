@@ -9,7 +9,6 @@ import (
 
 	"github.com/Cosmic-Developers-Union/assistant-sandbox/contract"
 	"github.com/Cosmic-Developers-Union/assistant-sandbox/deployment"
-	"github.com/Cosmic-Developers-Union/assistant-sandbox/executor/elf"
 	"github.com/Cosmic-Developers-Union/assistant-sandbox/filesystem/memfs"
 	"github.com/Cosmic-Developers-Union/assistant-sandbox/guest/rootfs"
 	"github.com/Cosmic-Developers-Union/assistant-sandbox/inspect"
@@ -131,8 +130,6 @@ func New(ctx context.Context, opts Options) (*Runtime, error) {
 		Programs:  merged,
 		Meters:    meters,
 		Sequencer: sequencer,
-
-		Binaries: elf.Factory{},
 	}, opts.MaxProcesses)
 	if err != nil {
 		return nil, err
@@ -155,9 +152,8 @@ func (r *Runtime) Matrix() deployment.Matrix {
 		Executors: map[string]deployment.Support{
 			"builtin-go": deployment.Supported,
 			"shebang":    deployment.Partial,
-			"wasi":       deployment.Unsupported,
 
-			"elf": deployment.Partial,
+			"elf": deployment.Unsupported,
 		},
 		Signals:  deployment.Partial,
 		TTY:      deployment.Partial,
@@ -172,8 +168,6 @@ func (r *Runtime) Matrix() deployment.Matrix {
 			"TTY 行规程完整，但 ISIG 挂起（TSTP）依赖的抢占不可用",
 			"快照仅限静止安全点：无活动子进程且无执行中程序",
 			"管道由解释器协作驱动；确定性虚拟调度器尚待实现",
-			"静态 Linux ELF：映像从客体文件系统读取，由 RV64IM 解释执行、ECALL 交给 Linux ABI 适配层；不支持动态链接、TLS 与线程，没有 mmap（brk 可用，按页增长 program break）",
-			"ELF 程序的 openat 走作用域视图透出的安装能力（描述符归进程、cloexec 生效），能自己打开并读取文件；地址空间按进程登记到内核（inspect 与审计能读到，越权映射由地址空间本身拒绝）；指令数与映射字节都按进程扣减，死循环在预算内停下",
 			"文件模式位（chmod）由宿主适配层提供（vm/fs.Modes，经 os.Root 解析，逃不出已授权根）；客体是单用户模型，没有 uid/gid，setuid/setgid 只作为存储位保留、没有特权语义，类型位不能靠改模式来改",
 		},
 	}

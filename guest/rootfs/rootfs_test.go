@@ -56,7 +56,7 @@ func TestBuildCreatesStandardLayout(t *testing.T) {
 	if got := readFile(t, first, "/etc/os-release"); got == "" {
 		t.Fatal("/etc/os-release 为空")
 	}
-	if first.Manifest.Architecture != image.ArchitectureRV64 || first.Manifest.ABI != image.ABILinuxRV64 {
+	if first.Manifest.Architecture != image.ArchitectureInProcess || first.Manifest.ABI != image.ABIGoModel {
 		t.Fatalf("清单 arch/abi=%s/%s", first.Manifest.Architecture, first.Manifest.ABI)
 	}
 	paths := make([]string, 0, len(first.Manifest.Files))
@@ -72,7 +72,7 @@ func TestBuildCreatesStandardLayout(t *testing.T) {
 // 权限物化,可执行入口保留执行位。
 func TestBuildMaterializesImageWithDeclaredModes(t *testing.T) {
 	ctx := context.Background()
-	content, err := image.New(image.ABILinuxRV64, "/bin/tool", map[string][]byte{
+	content, err := image.New(image.ABIGoModel, "/bin/tool", map[string][]byte{
 		"/bin/tool":      []byte("tool-bytes"),
 		"/usr/share/doc": []byte("doc"),
 	})

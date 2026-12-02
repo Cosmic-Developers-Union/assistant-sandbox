@@ -12,10 +12,6 @@ cd "$directory"
 
 for asset in \
   assistant-sandbox-linux-amd64 \
-  assistant-sandbox-linux-arm64 \
-  assistant-sandbox-darwin-amd64 \
-  assistant-sandbox-darwin-arm64 \
-  assistant-sandbox-windows-amd64.exe \
   SBOM.txt \
   SHA256SUMS; do
   test -s "$asset"
@@ -28,10 +24,6 @@ sha256sum -c SHA256SUMS
 grep -q 'assistant-sandbox' SBOM.txt
 
 file assistant-sandbox-linux-amd64 | grep -F 'ELF 64-bit LSB executable, x86-64'
-file assistant-sandbox-linux-arm64 | grep -F 'ARM aarch64'
-file assistant-sandbox-darwin-amd64 | grep -E 'Mach-O 64-bit.*x86_64'
-file assistant-sandbox-darwin-arm64 | grep -E 'Mach-O 64-bit.*arm64'
-file assistant-sandbox-windows-amd64.exe | grep -E 'PE32\+.*x86-64'
 
 chmod a+x assistant-sandbox-linux-amd64
 actual=$(PATH=/nonexistent ./assistant-sandbox-linux-amd64 --version)

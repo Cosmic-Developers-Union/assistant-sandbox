@@ -20,9 +20,7 @@ import (
 )
 
 const (
-	// ArchiveSHA256 锁定 rootfs-amd64.tar.zst 的内容。
-	ArchiveSHA256   = "7a6a5ea55325942b6966f3446c9c83a1405ab82001a1306346e5d6125db91ec0"
-	maxArchiveBytes = 512 << 20
+	maxArchiveBytes = 1 << 30
 	maxFileBytes    = 128 << 20
 )
 
@@ -31,7 +29,13 @@ var (
 	ErrInvalidArchive = errors.New("invalid amd64 root filesystem")
 )
 
-var initBinary = sync.OnceValues(func() ([]byte, error) {
+var (
+	initOnce sync.Once
+	initData []byte
+	initErr  error
+)
+
+func loadInitBinary() ([]byte, error) {
 	reader, err := openArchive(Archive())
 	if err != nil {
 		return nil, err
@@ -48,13 +52,13 @@ var initBinary = sync.OnceValues(func() ([]byte, error) {
 		if header.Typeflag == tar.TypeDir {
 			continue
 		}
-		if cleanArchivePath(header.Name) != "usr/bin/assistant-init" ||
+		if cleanArchivePath(header.Name) != "usr/lib/assistant-sandbox/assistant-init" ||
 			header.Typeflag != tar.TypeReg || header.Size <= 0 || header.Size > maxFileBytes {
 			return nil, fmt.Errorf("%w: first archive file must be assistant-init", ErrInvalidArchive)
 		}
 		return io.ReadAll(files)
 	}
-})
+}
 
 func openArchive(archive []byte) (*zstd.Decoder, error) {
 	if digest := fmt.Sprintf("%x", sha256.Sum256(archive)); digest != ArchiveSHA256 {
@@ -70,11 +74,13 @@ func openArchive(archive []byte) (*zstd.Decoder, error) {
 
 // WriteInit writes the trusted init from the verified embedded archive.
 func WriteInit(destination io.Writer) error {
-	binary, err := initBinary()
-	if err != nil {
-		return err
+	initOnce.Do(func() {
+		initData, initErr = loadInitBinary()
+	})
+	if initErr != nil {
+		return initErr
 	}
-	_, err = destination.Write(binary)
+	_, err := destination.Write(initData)
 	return err
 }
 
@@ -98,12 +104,13 @@ func walkArchive(ctx context.Context, archive []byte, visit func(string, *tar.He
 	defer reader.Close()
 	files := tar.NewReader(reader)
 	required := map[string]bool{
-		"bin/bash": false, "bin/sh": false,
-		"usr/bin/node": false, "usr/bin/python3.12": false,
-		"usr/bin/assistant-init": false, "lib/ld-musl-x86_64.so.1": false,
-		"usr/bin/git": false, "usr/bin/npm": false, "usr/bin/cc": false,
-		"sbin/apk": false, "usr/lib/tcc/libtcc1.a": false,
+		"usr/bin/bash": false, "usr/bin/sh": false,
+		"usr/bin/node": false, "usr/bin/python3": false,
+		"usr/lib/assistant-sandbox/assistant-init": false, "usr/lib/x86_64-linux-gnu/libc.so.6": false,
+		"usr/bin/git": false, "usr/bin/npm": false, "usr/bin/tcc": false,
+		"usr/bin/apt": false,
 	}
+
 	var total int64
 	for {
 		if err := ctx.Err(); err != nil {

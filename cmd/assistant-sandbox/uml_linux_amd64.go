@@ -22,20 +22,20 @@ import (
 	"golang.org/x/term"
 )
 
-func runAMD64CLI(ctx context.Context, cfg nativeCLIConfig, disk *filesystem.QCOWDisk, memory uint64, verbose, debug bool) (bool, int, error) {
+func runAMD64CLI(ctx context.Context, cfg nativeCLIConfig, disk *filesystem.QCOWDisk, memory uint64, verbose, debug bool) (int, error) {
 	disks, err := openUMLDisks(ctx, disk, cfg.volumes, memory)
 	if err != nil {
-		return true, 1, err
+		return 1, err
 	}
 	defer disks.close()
 
 	work, err := os.MkdirTemp("", "assistant-uml-")
 	if err != nil {
-		return false, 0, err
+		return 1, err
 	}
 	defer func() { _ = os.RemoveAll(work) }()
-	if err := writeUMLBootFiles(ctx, work, umlInit(cfg, disk != nil, disks), disk != nil, disks); err != nil {
-		return false, 0, err
+	if err := writeUMLBootFiles(ctx, work, umlInit(cfg, disks), disks); err != nil {
+		return 1, err
 	}
 
 	var readers, writers [3]*os.File
@@ -50,7 +50,7 @@ func runAMD64CLI(ctx context.Context, cfg nativeCLIConfig, disk *filesystem.QCOW
 			reader, writer, err = os.Pipe()
 		}
 		if err != nil {
-			return false, 0, err
+			return 1, err
 		}
 		defer func() { _ = reader.Close() }()
 		defer func() { _ = writer.Close() }()
@@ -61,7 +61,7 @@ func runAMD64CLI(ctx context.Context, cfg nativeCLIConfig, disk *filesystem.QCOW
 	if cfg.interactive {
 		input, keyboard, err = os.Pipe()
 		if err != nil {
-			return false, 0, err
+			return 1, err
 		}
 		defer func() { _ = input.Close() }()
 		defer func() { _ = keyboard.Close() }()
@@ -100,7 +100,7 @@ func runAMD64CLI(ctx context.Context, cfg nativeCLIConfig, disk *filesystem.QCOW
 	for i, device := range disks.devices {
 		host, guest, err := umlSocketpair("assistant-block")
 		if err != nil {
-			return true, 1, err
+			return 1, err
 		}
 		blockHosts = append(blockHosts, host)
 		blockPeers = append(blockPeers, guest)
@@ -118,28 +118,24 @@ func runAMD64CLI(ctx context.Context, cfg nativeCLIConfig, disk *filesystem.QCOW
 			blockDone <- err
 		}()
 	}
-	var archive *os.File
-	if disk != nil {
-		channel, closeArchive, err := startUMLArchive(ctx)
-		if err != nil {
-			return true, 1, err
-		}
-		defer closeArchive()
-		archive = channel
-		kernel.Args = append(kernel.Args, fmt.Sprintf("assistant_archive=%d", 3+len(kernel.ExtraFiles)))
-		kernel.ExtraFiles = append(kernel.ExtraFiles, archive)
+	archive, closeArchive, err := startUMLArchive(ctx)
+	if err != nil {
+		return 1, err
 	}
+	defer closeArchive()
+	kernel.Args = append(kernel.Args, fmt.Sprintf("assistant_archive=%d", 3+len(kernel.ExtraFiles)))
+	kernel.ExtraFiles = append(kernel.ExtraFiles, archive)
 	var guestShare *os.File
 	var shareDone chan error
 	if cfg.mountWorkspace {
 		root, err := os.OpenRoot(cfg.workspace)
 		if err != nil {
-			return true, 1, err
+			return 1, err
 		}
 		defer func() { _ = root.Close() }()
 		host, guest, err := umlSocketpair("assistant-workspace")
 		if err != nil {
-			return true, 1, err
+			return 1, err
 		}
 		defer func() { _ = host.Close() }()
 		defer func() { _ = guest.Close() }()
@@ -153,7 +149,7 @@ func runAMD64CLI(ctx context.Context, cfg nativeCLIConfig, disk *filesystem.QCOW
 	if cfg.session && !cfg.interactive {
 		host, guest, err := umlSocketpair("assistant-input")
 		if err != nil {
-			return true, 1, err
+			return 1, err
 		}
 		hostInput, guestInput = host, guest
 		defer func() { _ = hostInput.Close() }()
@@ -166,7 +162,7 @@ func runAMD64CLI(ctx context.Context, cfg nativeCLIConfig, disk *filesystem.QCOW
 	killKernel := func() error { return syscall.Kill(-kernel.Process.Pid, syscall.SIGKILL) }
 	kernel.Cancel = killKernel
 	if err := kernel.Start(); err != nil {
-		return false, 0, err
+		return 1, err
 	}
 	if guestInput != nil {
 		_ = guestInput.Close()
@@ -186,9 +182,7 @@ func runAMD64CLI(ctx context.Context, cfg nativeCLIConfig, disk *filesystem.QCOW
 	if guestShare != nil {
 		_ = guestShare.Close()
 	}
-	if archive != nil {
-		_ = archive.Close()
-	}
+	_ = archive.Close()
 	for _, writer := range writers {
 		_ = writer.Close()
 	}
@@ -213,12 +207,12 @@ func runAMD64CLI(ctx context.Context, cfg nativeCLIConfig, disk *filesystem.QCOW
 		_ = killKernel()
 		_ = kernel.Wait()
 		if err := ctx.Err(); err != nil {
-			return true, 1, err
+			return 1, err
 		}
 		if len(bootLog.data) > 0 {
-			return false, 0, fmt.Errorf("x86-64 user-mode kernel did not start: %s", strings.TrimSpace(string(bootLog.data)))
+			return 1, fmt.Errorf("x86-64 user-mode kernel did not start: %s", strings.TrimSpace(string(bootLog.data)))
 		}
-		return false, 0, errors.New("x86-64 user-mode kernel did not start")
+		return 1, errors.New("x86-64 user-mode kernel did not start")
 	}
 	if disks.migration != nil {
 		// The guest has synced the import and is waiting to start the shell.
@@ -229,7 +223,7 @@ func runAMD64CLI(ctx context.Context, cfg nativeCLIConfig, disk *filesystem.QCOW
 		if err != nil {
 			_ = killKernel()
 			_ = kernel.Wait()
-			return true, 1, fmt.Errorf("activate migrated QCOW2: %w", err)
+			return 1, fmt.Errorf("activate migrated QCOW2: %w", err)
 		}
 	}
 	if debug {
@@ -244,7 +238,7 @@ func runAMD64CLI(ctx context.Context, cfg nativeCLIConfig, disk *filesystem.QCOW
 		if err != nil {
 			_ = killKernel()
 			_ = kernel.Wait()
-			return true, 1, err
+			return 1, err
 		}
 		defer func() { _ = term.Restore(int(terminal.Fd()), state) }()
 		go func() { _, _ = io.Copy(keyboard, terminal) }()
@@ -264,7 +258,7 @@ func runAMD64CLI(ctx context.Context, cfg nativeCLIConfig, disk *filesystem.QCOW
 		startedBlocks--
 	}
 	if blockErr != nil && ctx.Err() == nil {
-		return true, 1, blockErr
+		return 1, blockErr
 	}
 
 	drainTimer := time.NewTimer(time.Second)
@@ -273,7 +267,7 @@ func runAMD64CLI(ctx context.Context, cfg nativeCLIConfig, disk *filesystem.QCOW
 		select {
 		case <-drained:
 		case <-drainTimer.C:
-			return true, 1, errors.New("x86-64 user-mode kernel did not close its console")
+			return 1, errors.New("x86-64 user-mode kernel did not close its console")
 		}
 	}
 	if debug && waitErr != nil {
@@ -289,18 +283,18 @@ func runAMD64CLI(ctx context.Context, cfg nativeCLIConfig, disk *filesystem.QCOW
 		}
 	}
 	if ctx.Err() != nil {
-		return true, 1, nil
+		return 1, nil
 	}
 	if exit, ok := errors.AsType[*exec.ExitError](waitErr); ok && exit.ExitCode() >= 0 {
-		return true, exit.ExitCode(), nil
+		return exit.ExitCode(), nil
 	}
 	if waitErr != nil {
-		return true, 1, waitErr
+		return 1, waitErr
 	}
-	return true, 0, nil
+	return 0, nil
 }
 
-func writeUMLBootFiles(ctx context.Context, work, init string, debian bool, disks *umlDisks) error {
+func writeUMLBootFiles(ctx context.Context, work, init string, disks *umlDisks) error {
 	kernel, err := os.OpenFile(filepath.Join(work, "linux"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o700) //nolint:gosec // Owner-only executable in a private directory.
 	if err != nil {
 		return err
@@ -325,16 +319,17 @@ func writeUMLBootFiles(ctx context.Context, work, init string, debian bool, disk
 		return err
 	}
 	writer := bufio.NewWriterSize(image, 128<<10)
-	return errors.Join(hostroot.WriteUMLInitramfs(ctx, writer, init, debian, disks.layered, disks.systemFilesystem, disks.imported), writer.Flush(), image.Close())
+	return errors.Join(hostroot.WriteUMLInitramfs(ctx, writer, init, disks.systemFilesystem, disks.imported), writer.Flush(), image.Close())
 }
 
-func umlInit(cfg nativeCLIConfig, debian bool, disks *umlDisks) string {
+func umlInit(cfg nativeCLIConfig, disks *umlDisks) string {
 	var init strings.Builder
 	devices := disks.devices
+	workspace := umlQuote(guestWorkspace)
 	init.WriteString(`#!/bin/busybox sh
 set -e
 export PATH=/bin:/usr/bin:/sbin:/usr/sbin
-bb() { /run/ld-musl /run/busybox "$@"; }
+bb() { /run/assistant-sandbox/busybox "$@"; }
 bb mount -t proc proc /proc
 bb mount -t sysfs sysfs /sys
 printf '2048\n' >/sys/block/ubda/queue/read_ahead_kb
@@ -348,16 +343,17 @@ bb stty -F /dev/tty3 -opost -echo
 	for _, key := range slices.Sorted(maps.Keys(cfg.environment)) {
 		_, _ = fmt.Fprintf(&init, "export %s=%s\n", key, umlQuote(cfg.environment[key]))
 	}
+	fmt.Fprintf(&init, "bb mkdir -p %s /run/user\nbb mkdir -m 0700 /run/user/0\n", workspace)
 	if cfg.mountWorkspace {
 		mountOptions := "trans=fd,rfdno=7,wfdno=7,version=9p2000.L,access=any,cache=none,msize=16384,nodev,nosuid"
 		if cfg.readOnly {
 			mountOptions += ",ro"
 		}
 		init.WriteString("exec 7<>/dev/assistant-share\n")
-		fmt.Fprintf(&init, "bb mount -t 9p -o %s workspace /work\nexec 7>&-\n", mountOptions)
+		fmt.Fprintf(&init, "bb mount -t 9p -o %s workspace %s\nexec 7>&-\n", mountOptions, workspace)
 	}
-	if !cfg.mountWorkspace && !slices.ContainsFunc(devices, func(device umlDiskDevice) bool { return device.target == "/work" }) {
-		init.WriteString("bb mount -t tmpfs -o mode=0755,nosuid,nodev workspace /work\n")
+	if !cfg.mountWorkspace && !slices.ContainsFunc(devices, func(device umlDiskDevice) bool { return device.target == guestWorkspace }) {
+		fmt.Fprintf(&init, "bb mount -t tmpfs -o mode=0755,nosuid,nodev workspace %s\n", workspace)
 	}
 	if !slices.ContainsFunc(devices, func(device umlDiskDevice) bool { return device.target == "/tmp" }) {
 		init.WriteString("bb mount -t tmpfs -o mode=1777,nosuid,nodev tmpfs /tmp\n")
@@ -369,23 +365,20 @@ bb stty -F /dev/tty3 -opost -echo
 		}
 	}
 
-	if debian {
-		init.WriteString(`bb ip link set lo up
-/run/assistant-apt &
-while [ ! -f /run/assistant-apt-ready ]; do
+	init.WriteString(`bb mkdir -p "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_STATE_HOME/bash" "$XDG_CACHE_HOME"
+bb ip link set lo up
+/run/assistant-sandbox/apt-relay &
+while [ ! -f /run/assistant-sandbox/apt-ready ]; do
     kill -0 "$!" || exit 125
     bb sleep 0.02
 done
 export http_proxy=http://127.0.0.1:18443
 `)
-	}
 	if !cfg.interactive {
-		if debian {
-			init.WriteString("export DEBIAN_FRONTEND=noninteractive\n")
-		}
+		init.WriteString("export DEBIAN_FRONTEND=noninteractive\n")
 		init.WriteString("bb stty -F /dev/tty1 -opost\nbb stty -F /dev/tty2 -opost\n")
 	}
-	init.WriteString("cd /work\nprintf 'READY\\n' >/dev/tty3\n")
+	fmt.Fprintf(&init, "cd %s\nprintf 'READY\\n' >/dev/tty3\n", workspace)
 	if disks.migration != nil {
 		init.WriteString(`IFS= read -r activation </dev/tty3
 [ "$activation" = COMMITTED ]

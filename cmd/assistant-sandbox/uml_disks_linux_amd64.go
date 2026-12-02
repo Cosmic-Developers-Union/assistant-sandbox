@@ -32,7 +32,6 @@ type umlDiskDevice struct {
 type umlDisks struct {
 	devices          []umlDiskDevice
 	resources        []io.Closer
-	layered          bool
 	systemFilesystem string
 	imported         []byte
 	migration        *filesystem.QCOWMigration
@@ -49,7 +48,7 @@ func openUMLDisks(ctx context.Context, system *filesystem.QCOWDisk, mounts []dis
 	if len(mounts) > 14 {
 		return nil, errors.New("--disk supports at most fourteen independent mounts")
 	}
-	disks := &umlDisks{layered: true, systemFilesystem: "ext4"}
+	disks := &umlDisks{systemFilesystem: "ext4"}
 	defer func() {
 		if err != nil {
 			disks.close()
@@ -60,14 +59,11 @@ func openUMLDisks(ctx context.Context, system *filesystem.QCOWDisk, mounts []dis
 	if err != nil {
 		return nil, err
 	}
-	if disks.layered {
-		core, err := hostroot.UMLRoot(system != nil)
-		if err != nil {
-			return nil, err
-		}
-		disks.devices = append(disks.devices, umlDiskDevice{image: core, readOnly: true})
+	core, err := hostroot.UMLRoot()
+	if err != nil {
+		return nil, err
 	}
-	disks.devices = append(disks.devices, umlDiskDevice{image: state})
+	disks.devices = append(disks.devices, umlDiskDevice{image: core, readOnly: true}, umlDiskDevice{image: state})
 	for _, mount := range mounts {
 		disk, err := filesystem.OpenQCOWDisk(mount.image)
 		if err != nil {
@@ -118,10 +114,8 @@ func (disks *umlDisks) openSystem(ctx context.Context, disk *filesystem.QCOWDisk
 		return nil, err
 	}
 	disks.systemFilesystem = fstype
-	// Earlier amd64 releases stored a complete root inside the image.
-	disks.layered = fstype == "btrfs" || label == "assistant-upper"
-	if label == "assistant-data" {
-		return nil, errors.New("attach a data disk with --disk /mountpoint=image.qcow2")
+	if fstype == "ext4" && label != "assistant-upper" {
+		return nil, errors.New("ext4 system layers require the assistant-upper label; attach other images with --disk /mountpoint=image.qcow2")
 	}
 	return writable, nil
 }

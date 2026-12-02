@@ -302,20 +302,8 @@ func (t *Table) Read(ctx context.Context, address uint64, buffer []byte) error {
 	return t.readLocked(address, buffer, ProtRead)
 }
 
-// FetchInstruction 在同一锁内校验执行权限并取回一条 RISC-V 指令的
-// 原始编码和长度。执行核心按 2/4 字节编码直接展开,避免每次取指
-// 都分别走 Read 和 Executable 两次映射查找。
-func (t *Table) FetchInstruction(ctx context.Context, address uint64) (uint32, uint64, error) {
-	if err := ctx.Err(); err != nil {
-		return 0, 0, err
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return t.fetchInstructionLocked(address)
-}
-
 // FetchInstructionPage 返回包含 address 的不可变指令页快照。
-// 仅当整页都具有执行权限时命中；否则调用方应退回单步取指。
+// 仅当整页都具有执行权限时返回快照。
 func (t *Table) FetchInstructionPage(ctx context.Context, address uint64) (uint64, []byte, uint64, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, nil, 0, false, err
@@ -444,75 +432,6 @@ func (t *Table) removePagesFromViewLocked(start, end uint64) {
 	t.memoryViewAddresses = append(t.memoryViewAddresses[:first], t.memoryViewAddresses[last:]...)
 }
 
-func (t *Table) fetchInstructionLocked(address uint64) (uint32, uint64, error) {
-	if instruction, length, ok := t.cachedInstructionLocked(address); ok {
-		return instruction, length, nil
-	}
-	// 常见路径:整条 32 位指令落在同一个映射区间内。
-	if index := t.findContainingLocked(address); index >= 0 {
-		region := t.regions[index]
-		if end, err := addNoOverflow(address, 4); err == nil &&
-			end <= region.End && address/PageSize == (end-1)/PageSize {
-			if err := requireProt(region.Prot, ProtExec); err != nil {
-				return 0, 0, err
-			}
-			var encoded [4]byte
-			if err := t.readRegionLocked(region, address, encoded[:]); err != nil {
-				return 0, 0, err
-			}
-			instruction := binary.LittleEndian.Uint32(encoded[:])
-			t.cacheInstructionPageLocked(address)
-			if instruction&0x3 != 0x3 {
-				return instruction & 0xFFFF, 2, nil
-			}
-			return instruction, 4, nil
-		}
-	}
-
-	// 边界路径:区间尾部只剩压缩指令的两个字节。
-	if err := t.checkLocked(address, 2, ProtExec); err != nil {
-		return 0, 0, err
-	}
-	var first [2]byte
-	if err := t.readMappedLocked(address, first[:]); err != nil {
-		return 0, 0, err
-	}
-	raw := binary.LittleEndian.Uint16(first[:])
-	if raw&0x3 != 0x3 {
-		return uint32(raw), 2, nil
-	}
-	if err := t.checkLocked(address, 4, ProtExec); err != nil {
-		return 0, 0, err
-	}
-	var encoded [4]byte
-	if err := t.readMappedLocked(address, encoded[:]); err != nil {
-		return 0, 0, err
-	}
-	t.cacheInstructionPageLocked(address)
-	return binary.LittleEndian.Uint32(encoded[:]), 4, nil
-}
-
-func (t *Table) cachedInstructionLocked(address uint64) (uint32, uint64, bool) {
-	page := address / PageSize
-	entry := t.instructionPageLocked(page)
-	if entry == nil {
-		return 0, 0, false
-	}
-	offset := address % PageSize
-	if offset+4 <= PageSize {
-		instruction := binary.LittleEndian.Uint32(entry.data[offset : offset+4])
-		if instruction&0x3 != 0x3 {
-			return instruction & 0xFFFF, 2, true
-		}
-		return instruction, 4, true
-	}
-	raw := binary.LittleEndian.Uint16(entry.data[offset : offset+2])
-	if raw&0x3 == 0x3 {
-		return 0, 0, false
-	}
-	return uint32(raw), 2, true
-}
-
 func (t *Table) cacheInstructionPageLocked(address uint64) {
 	page := address / PageSize
 	if t.instructionPageLocked(page) != nil {
@@ -587,19 +506,6 @@ func (t *Table) readMappedLocked(address uint64, buffer []byte) error {
 			continue
 		}
 		copy(slice, stored[start-base:stop-base])
-	}
-	return nil
-}
-
-func (t *Table) readRegionLocked(region Region, address uint64, buffer []byte) error {
-	if region.Backend != nil {
-		return region.Backend.ReadAt(region.FileBase+(address-region.Start), buffer)
-	}
-	clear(buffer)
-	stored := t.pages[address/PageSize]
-	if stored != nil {
-		base := address / PageSize * PageSize
-		copy(buffer, stored[address-base:uint64(len(buffer))+address-base])
 	}
 	return nil
 }

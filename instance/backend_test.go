@@ -3,7 +3,6 @@ package instance
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"runtime"
 	"testing"
@@ -52,7 +51,6 @@ func TestBackendSelectionTable(t *testing.T) {
 		nativeFactory bool
 		want          Backend
 		wantErr       error
-		wantFallback  error
 		wantProbe     bool
 	}{
 		{
@@ -63,24 +61,20 @@ func TestBackendSelectionTable(t *testing.T) {
 		{
 			name: "amd64 auto without cgroup delegation", requested: BackendAuto,
 			environment: backendEnvironment{"linux", "amd64"}, capabilities: missingCgroup,
-			nativeFactory: true, want: BackendRISC64, wantProbe: true, wantFallback: ErrNativeCapability,
+			nativeFactory: true, wantProbe: true, wantErr: ErrNativeCapability,
 		},
 		{
 			name: "amd64 auto probe error", requested: BackendAuto,
 			environment: backendEnvironment{"linux", "amd64"}, capabilities: full,
 			probeErr: errors.New("probe failed"), nativeFactory: true,
-			want: BackendRISC64, wantProbe: true, wantFallback: ErrNativeCapability,
+			wantProbe: true, wantErr: ErrNativeCapability,
 		},
 		{
 			name: "other architecture auto", requested: BackendAuto,
 			environment:   backendEnvironment{"linux", "arm64"},
-			nativeFactory: true, want: BackendRISC64, wantFallback: ErrNativeArchitecture,
+			nativeFactory: true, wantErr: ErrNativeArchitecture,
 		},
-		{
-			name: "explicit riscv", requested: BackendRISC64,
-			environment: backendEnvironment{"linux", "amd64"}, capabilities: full,
-			nativeFactory: true, want: BackendRISC64,
-		},
+
 		{
 			name: "explicit native missing capability", requested: BackendNativeAMD64,
 			environment: backendEnvironment{"linux", "amd64"}, capabilities: missingCgroup,
@@ -99,12 +93,12 @@ func TestBackendSelectionTable(t *testing.T) {
 		{
 			name: "amd64 auto unregistered", requested: BackendAuto,
 			environment: backendEnvironment{"linux", "amd64"},
-			want:        BackendRISC64, wantFallback: ErrBackendUnavailable,
+			wantErr:     ErrBackendUnavailable,
 		},
 		{
 			name: "strict W^X auto", requested: BackendAuto, strictWX: true,
 			environment: backendEnvironment{"linux", "amd64"}, capabilities: full,
-			nativeFactory: true, want: BackendRISC64, wantFallback: ErrNativeStrictWXUnsupported,
+			nativeFactory: true, wantErr: ErrNativeStrictWXUnsupported,
 		},
 		{
 			name: "strict W^X explicit native", requested: BackendNativeAMD64, strictWX: true,
@@ -114,11 +108,10 @@ func TestBackendSelectionTable(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			riscv := &stubBackendFactory{kind: BackendRISC64, instance: new(stubBackendInstance)}
 			native := &stubBackendFactory{kind: BackendNativeAMD64, instance: new(stubBackendInstance)}
-			factories := map[Backend]BackendFactory{BackendRISC64: riscv}
+			var factory BackendFactory
 			if test.nativeFactory {
-				factories[BackendNativeAMD64] = native
+				factory = native
 			}
 			probeCalls := 0
 			probe := func(context.Context) (BackendCapabilities, error) {
@@ -127,7 +120,7 @@ func TestBackendSelectionTable(t *testing.T) {
 			}
 			selection, err := selectBackend(t.Context(), Options{
 				Backend: test.requested, AllowGuestRWX: !test.strictWX,
-			}, probe, test.environment, factories)
+			}, probe, test.environment, factory)
 			if test.wantErr != nil {
 				if !errors.Is(err, test.wantErr) {
 					t.Fatalf("error=%v want %v", err, test.wantErr)
@@ -136,15 +129,10 @@ func TestBackendSelectionTable(t *testing.T) {
 				t.Fatal(err)
 			} else if selection.Backend != test.want {
 				t.Fatalf("backend=%s want %s", selection.Backend, test.want)
-			} else if !errors.Is(selection.NativeUnavailable, test.wantFallback) ||
-				(test.probeErr != nil && !errors.Is(selection.NativeUnavailable, test.probeErr)) {
-				t.Fatalf("fallback reason=%v want %v", selection.NativeUnavailable, test.wantFallback)
+
 			}
 			if (probeCalls > 0) != test.wantProbe {
 				t.Fatalf("probe calls=%d want=%t", probeCalls, test.wantProbe)
-			}
-			if test.want == BackendRISC64 && riscv.options.Backend != BackendRISC64 {
-				t.Fatalf("factory backend=%q", riscv.options.Backend)
 			}
 			if test.want == BackendNativeAMD64 && native.options.Backend != BackendNativeAMD64 {
 				t.Fatalf("factory backend=%q", native.options.Backend)
@@ -156,9 +144,11 @@ func TestBackendSelectionTable(t *testing.T) {
 func TestBackendCreationFailureClosesPartialInstance(t *testing.T) {
 	createErr := errors.New("create failed")
 	partial := new(stubBackendInstance)
-	factory := &stubBackendFactory{kind: BackendRISC64, instance: partial, err: createErr}
-	_, err := selectBackend(t.Context(), Options{Backend: BackendRISC64}, nil,
-		backendEnvironment{"linux", "amd64"}, map[Backend]BackendFactory{BackendRISC64: factory})
+	factory := &stubBackendFactory{kind: BackendNativeAMD64, instance: partial, err: createErr}
+	_, err := selectBackend(t.Context(), Options{Backend: BackendNativeAMD64, AllowGuestRWX: true},
+		func(context.Context) (BackendCapabilities, error) {
+			return BackendCapabilities{GOOS: "linux", GOARCH: "amd64", Namespaces: true, Seccomp: true, CgroupV2: true, CgroupDelegated: true}, nil
+		}, backendEnvironment{"linux", "amd64"}, factory)
 	if !errors.Is(err, createErr) {
 		t.Fatalf("error=%v want create error", err)
 	}
@@ -185,22 +175,8 @@ func TestNativeBackendProbe(t *testing.T) {
 	}
 }
 
-func TestOpenSelectsAvailableBackend(t *testing.T) {
-	selection, err := Open(t.Context(), Options{Deterministic: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = selection.Close(t.Context()) }()
-	switch selection.Backend {
-	case BackendRISC64:
-		if _, ok := selection.Instance.(*VM); !ok {
-			t.Fatalf("instance type=%T want *instance.VM", selection.Instance)
-		}
-	case BackendNativeAMD64:
-		if fmt.Sprintf("%T", selection.Instance) != "*instance.NativeVM" {
-			t.Fatalf("instance type=%T want *instance.NativeVM", selection.Instance)
-		}
-	default:
-		t.Fatalf("unexpected backend %s", selection.Backend)
+func TestOpenRejectsRetiredBackend(t *testing.T) {
+	if _, err := Open(t.Context(), Options{Backend: "riscv64"}); !errors.Is(err, ErrBackendUnavailable) {
+		t.Fatalf("error=%v, want unavailable backend", err)
 	}
 }

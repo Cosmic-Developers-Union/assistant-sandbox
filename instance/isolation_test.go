@@ -1,17 +1,13 @@
 package instance
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"os"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/Cosmic-Developers-Union/assistant-sandbox/vm/errno"
 	"github.com/Cosmic-Developers-Union/assistant-sandbox/vm/executable"
-	"github.com/Cosmic-Developers-Union/assistant-sandbox/vm/fd"
 	vmfs "github.com/Cosmic-Developers-Union/assistant-sandbox/vm/fs"
 	"github.com/Cosmic-Developers-Union/assistant-sandbox/vm/proc"
 	"github.com/Cosmic-Developers-Union/assistant-sandbox/vm/resources"
@@ -115,69 +111,6 @@ func TestDualVMIsolation(t *testing.T) {
 	cancelHold()
 }
 
-// TestDualVMNetworkNamespaces 验证 O08/M01:两台 VM 同时运行真实网络
-// 探针(相同回环端口)互不冲突。
-func TestDualVMNetworkNamespaces(t *testing.T) {
-	image, err := os.ReadFile("../internal/guest/testdata/m-net")
-	if err != nil {
-		t.Fatal(err)
-	}
-	first, second := newNetVM(t), newNetVM(t)
-	outputs := make([]*bytes.Buffer, 2)
-	wait := make([]func(), 2)
-	for index, machine := range []*VM{first, second} {
-		probe, err := machine.Filesystem().Open(t.Context(), "/probe", vmfs.Create|vmfs.Truncate|vmfs.ReadWrite, 0o755)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := probe.Write(image); err != nil {
-			t.Fatal(err)
-		}
-		if err := probe.Close(); err != nil {
-			t.Fatal(err)
-		}
-		connection, err := machine.Connect(t.Context())
-		if err != nil {
-			t.Fatal(err)
-		}
-		buffer := &bytes.Buffer{}
-		outputs[index] = buffer
-		process, err := connection.Exec(t.Context(), ExecSpec{Program: "/probe", Dir: "/work", Streams: fd.Streams{Output: buffer}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		wait[index] = func() {
-			state, err := connection.Wait(context.Background(), process.ID)
-			if err != nil || state.ExitCode != 0 {
-				t.Errorf("VM%d 网络探针=%+v err=%v 输出=%q", index+1, state, err, buffer.String())
-			}
-			if !strings.Contains(buffer.String(), "M-NET-OK") {
-				t.Errorf("VM%d 输出=%q", index+1, buffer.String())
-			}
-		}
-	}
-	for _, fn := range wait {
-		fn()
-	}
-}
-
-func newNetVM(t *testing.T) *VM {
-	t.Helper()
-	machine, err := New(t.Context(), Options{
-		Deterministic: true, Seed: 3,
-		MaxProcesses: 16,
-		Session:      resources.Limits{Memory: 256 << 20, Work: 1 << 32},
-		Process:      resources.Limits{Memory: 128 << 20, Work: 1 << 32},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = machine.Close(context.Background()) })
-	return machine
-}
-
-// TestExecContextCancellationStopsBuiltin 验证取消 Exec 上下文会结束
-// 创建时使用的内置程序(排队/等待不遗留宿主 goroutine)。
 func TestExecContextCancellationStopsBuiltin(t *testing.T) {
 	machine, err := New(t.Context(), Options{
 		Deterministic: true, Seed: 1,

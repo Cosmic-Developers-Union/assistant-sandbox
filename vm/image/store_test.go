@@ -13,7 +13,7 @@ import (
 func TestStoreRejectsDamagedUpdateAndKeepsActive(t *testing.T) {
 	ctx := context.Background()
 	current := manifestFixture(t)
-	requirements := Requirements{Version: ManifestVersion, Architecture: ArchitectureRV64, ABI: ABILinuxRV64, Entry: "/bin/python3"}
+	requirements := Requirements{Version: ManifestVersion, Architecture: ArchitectureInProcess, ABI: ABIGoModel, Entry: "/bin/python3"}
 	store, err := NewStore(ctx, current, requirements)
 	if err != nil {
 		t.Fatal(err)
@@ -53,15 +53,15 @@ func TestStoreRejectsDamagedUpdateAndKeepsActive(t *testing.T) {
 // 之后执行前复核使用新镜像。
 func TestStoreActivatesVerifiedUpdate(t *testing.T) {
 	ctx := context.Background()
-	first, err := New(ABILinuxRV64, "/bin/tool", map[string][]byte{"/bin/tool": []byte("v1")})
+	first, err := New(ABIGoModel, "/bin/tool", map[string][]byte{"/bin/tool": []byte("v1")})
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := New(ABILinuxRV64, "/bin/tool", map[string][]byte{"/bin/tool": []byte("v2")})
+	second, err := New(ABIGoModel, "/bin/tool", map[string][]byte{"/bin/tool": []byte("v2")})
 	if err != nil {
 		t.Fatal(err)
 	}
-	requirements := Requirements{Version: ManifestVersion, Architecture: ArchitectureRV64, ABI: ABILinuxRV64, Entry: "/bin/tool"}
+	requirements := Requirements{Version: ManifestVersion, Architecture: ArchitectureInProcess, ABI: ABIGoModel, Entry: "/bin/tool"}
 	store, err := NewStore(ctx, first, requirements)
 	if err != nil {
 		t.Fatal(err)

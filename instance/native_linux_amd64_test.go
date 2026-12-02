@@ -451,7 +451,7 @@ except urllib.error.HTTPError as error:
 else:
     raise SystemExit("denied egress succeeded")`
 	state, err := machine.Run(t.Context(), NativeExecSpec{
-		Program: "/usr/bin/python3.12",
+		Program: "/usr/bin/python3",
 		Args:    []string{"-c", script, strconv.Itoa(int(allowedPort)), strconv.Itoa(deniedPort)},
 		Dir:     "/work",
 		Stdout:  output,
@@ -477,7 +477,7 @@ func TestNativeStorageAndShortProcessCleanup(t *testing.T) {
 	if stat.Type != unix.TMPFS_MAGIC || stat.Bsize <= 0 || stat.Blocks != (512<<20)/uint64(stat.Bsize) || stat.Files != 65536 {
 		t.Fatalf("unbounded or unexpected private storage: %+v", stat)
 	}
-	if err := machine.files.Remove("usr/bin/assistant-init"); err != nil {
+	if err := machine.files.Remove("usr/lib/assistant-sandbox/assistant-init"); err != nil {
 		t.Fatal(err)
 	}
 	const count = 8
@@ -576,7 +576,7 @@ func TestNativeResourceLimitsAndStatus(t *testing.T) {
 	runNativeShell(t, adjacent, `printf adjacent-ok`, nil)
 
 	memoryState, err := machine.Run(t.Context(), NativeExecSpec{
-		Program: "/usr/bin/python3.12",
+		Program: "/usr/bin/python3",
 		Args: []string{"-c", `x = bytearray(128 * 1024 * 1024)
 for offset in range(0, len(x), 4096):
     x[offset] = 1

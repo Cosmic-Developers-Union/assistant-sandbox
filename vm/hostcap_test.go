@@ -18,18 +18,13 @@ func TestVMProductionCodeHasNoAmbientHostImports(t *testing.T) {
 		"guest/hostroot/buildimage/main.go":        {"os": true},
 		"guest/hostroot/aptrelay/main.go":          {"os": true, "net": true, "time": true},
 		"platform/filesystem/qcow.go":              {"os": true, "path/filepath": true},
-		"platform/filesystem/filesystem_wasi.go":   {"os": true},
-		"platform/filesystem/timestamps_wasi.go":   {"os": true, "syscall": true},
 
 		"platform/filesystem/accesstime_linux.go": {"syscall": true},
-		"platform/filesystem/accesstime_wasi.go":  {"syscall": true},
 
 		"platform/filesystem/space_linux.go": {"syscall": true},
 		"platform/filesystem/fifo_linux.go":  {"syscall": true},
-		"platform/modules/modules_wasi.go":   {"unsafe": true},
 
 		"platform/entropy/entropy_native.go": {"crypto/rand": true},
-		"platform/entropy/entropy_wasi.go":   {"crypto/rand": true},
 
 		// M09 宿主出口适配器:仅由部署层注入,策略在 vm/net 裁决。
 		"platform/network/network.go": {"net": true, "time": true},
@@ -74,9 +69,7 @@ func TestVMProductionCodeHasNoAmbientHostImports(t *testing.T) {
 
 		// 原生批量执行把持锁期间的页/译码切片地址传给同进程 C++ 解释器;
 		// 仅内存寻址,不访问宿主文件、网络、时钟或进程能力。
-		"executor/cpu/riscv64/batch.go":   {"unsafe": true},
-		"executor/cpu/riscv64/hot_cgo.go": {"unsafe": true},
-		"vm/memory/table.go":              {"unsafe": true},
+		"vm/memory/table.go": {"unsafe": true},
 
 		"filesystem/packagefs/packagefs.go": {"time": true},
 

@@ -1,18 +1,16 @@
 package instance
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"io"
-	"os"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/Cosmic-Developers-Union/assistant-sandbox/internal/guest"
 	"github.com/Cosmic-Developers-Union/assistant-sandbox/vm"
 	"github.com/Cosmic-Developers-Union/assistant-sandbox/vm/errno"
+	"github.com/Cosmic-Developers-Union/assistant-sandbox/vm/executable"
 	"github.com/Cosmic-Developers-Union/assistant-sandbox/vm/fd"
 	vmfs "github.com/Cosmic-Developers-Union/assistant-sandbox/vm/fs"
 	"github.com/Cosmic-Developers-Union/assistant-sandbox/vm/proc"
@@ -33,42 +31,41 @@ func readProcFile(t *testing.T, machine *VM, ctx context.Context, name string) s
 }
 
 // TestProcfsReflectsLiveProcessesPerVM 验证 N06/N07:/proc 是每 VM 独立
-// 的动态视图,/proc/self 指向调用进程,exe/cwd/fd/status/cmdline/maps
+// 的动态视图,/proc/self 指向调用进程,exe/cwd/fd/status/cmdline
 // 与实际状态一致;进程回收后条目消失。
 func TestProcfsReflectsLiveProcessesPerVM(t *testing.T) {
-	machine := newTestVM(t)
+	machine, err := New(t.Context(), Options{
+		Programs: map[string]executable.Program{"probe": executable.Func(func(ctx context.Context, _ proc.Proc) (uint8, error) {
+			<-ctx.Done()
+			return 0, ctx.Err()
+		})},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = machine.Close(context.Background()) })
 	other := newTestVM(t)
 	connection, err := machine.Connect(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	probe, err := machine.Filesystem().Open(t.Context(), "/probe", vmfs.Create|vmfs.Truncate|vmfs.ReadWrite, 0o755)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := probe.Write(guest.SpinForeverProbe()); err != nil {
-		t.Fatal(err)
-	}
-	if err := probe.Close(); err != nil {
-		t.Fatal(err)
-	}
 	runCtx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	process, err := connection.Exec(runCtx, ExecSpec{Program: "/probe", Dir: "/work", Streams: fd.Streams{}})
+	process, err := connection.Exec(runCtx, ExecSpec{Program: "probe", Dir: "/work", Streams: fd.Streams{}})
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	caller := proc.WithContext(t.Context(), process)
 	status := readProcFile(t, machine, caller, "/proc/self/status")
-	if !strings.Contains(status, "Pid:\t"+itoaPID(process.ID)) || !strings.Contains(status, "Name:\t/probe") {
+	if !strings.Contains(status, "Pid:\t"+itoaPID(process.ID)) || !strings.Contains(status, "Name:\tprobe") {
 		t.Fatalf("status=%q", status)
 	}
 	cmdline := readProcFile(t, machine, caller, "/proc/self/cmdline")
-	if !strings.HasPrefix(cmdline, "/probe") {
+	if !strings.HasPrefix(cmdline, "probe") {
 		t.Fatalf("cmdline=%q", cmdline)
 	}
-	if exe, err := machine.Filesystem().Readlink(caller, "/proc/self/exe"); err != nil || exe != "/probe" {
+	if exe, err := machine.Filesystem().Readlink(caller, "/proc/self/exe"); err != nil || exe != "probe" {
 		t.Fatalf("exe=%q err=%v", exe, err)
 	}
 	if cwd, err := machine.Filesystem().Readlink(caller, "/proc/self/cwd"); err != nil || cwd != "/work" {
@@ -78,21 +75,9 @@ func TestProcfsReflectsLiveProcessesPerVM(t *testing.T) {
 	if err != nil || len(descriptors) != 3 {
 		t.Fatalf("fd=%v err=%v", descriptors, err)
 	}
-	maps := ""
-	deadlineMaps := time.Now().Add(2 * time.Second)
-	for maps == "" {
-		maps = readProcFile(t, machine, caller, "/proc/self/maps")
-		if time.Now().After(deadlineMaps) {
-			t.Fatal("maps 为空:地址空间未绑定")
-		}
-		time.Sleep(time.Millisecond)
-	}
-	if !strings.Contains(maps, "-") || !strings.Contains(maps, "r-x") {
-		t.Fatalf("maps=%q", maps)
-	}
 	stat := readProcFile(t, machine, caller, "/proc/self/stat")
 	fields := strings.Fields(stat)
-	if len(fields) < 22 || fields[0] != itoaPID(process.ID) || !strings.HasPrefix(fields[1], "(/probe)") {
+	if len(fields) < 22 || fields[0] != itoaPID(process.ID) || !strings.HasPrefix(fields[1], "(probe)") {
 		t.Fatalf("stat=%q", stat)
 	}
 
@@ -164,46 +149,6 @@ func itoaPID(pid proc.PID) string {
 	return string(buffer[index:])
 }
 
-// TestGuestReadsProcSelf 验证 N06/N07 的真实客体路径:静态 musl ELF
-// 经 open/read/readlink/opendir 读取 /proc/self,看到自己的 PID、exe、
-// cwd、maps、fd 与 cmdline。
-func TestGuestReadsProcSelf(t *testing.T) {
-	machine := newTestVM(t)
-	connection, err := machine.Connect(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	image, err := os.ReadFile("../internal/guest/testdata/n06-procfs")
-	if err != nil {
-		t.Fatal(err)
-	}
-	probe, err := machine.Filesystem().Open(t.Context(), "/probe", vmfs.Create|vmfs.Truncate|vmfs.ReadWrite, 0o755)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := probe.Write(image); err != nil {
-		t.Fatal(err)
-	}
-	if err := probe.Close(); err != nil {
-		t.Fatal(err)
-	}
-	output := &bytes.Buffer{}
-	process, err := connection.Exec(t.Context(), ExecSpec{Program: "/probe", Dir: "/work", Streams: fd.Streams{Output: output}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	state, err := connection.Wait(t.Context(), process.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if state.ExitCode != 0 || state.ExitSignal != 0 {
-		t.Fatalf("探针退出=%+v 输出=%q(断言码见 n06-procfs.c)", state, output.String())
-	}
-	if got := output.String(); !strings.HasPrefix(got, "N06-OK pid=") {
-		t.Fatalf("输出=%q", got)
-	}
-}
-
 // TestProcSystemViewsReflectVMConfiguration 验证 N08:meminfo/cpuinfo/
 // mounts 报告客体配置与挂载表,不读取宿主 /proc。
 func TestProcSystemViewsReflectVMConfiguration(t *testing.T) {
@@ -221,7 +166,7 @@ func TestProcSystemViewsReflectVMConfiguration(t *testing.T) {
 		t.Fatalf("meminfo=%q", meminfo)
 	}
 	cpuinfo := readProcFile(t, machine, t.Context(), "/proc/cpuinfo")
-	if strings.Count(cpuinfo, "processor") != 2 || !strings.Contains(cpuinfo, "rv64imafdc") {
+	if strings.Count(cpuinfo, "processor") != 2 || !strings.Contains(cpuinfo, "Assistant Sandbox Process Model") {
 		t.Fatalf("cpuinfo=%q", cpuinfo)
 	}
 	mounts := readProcFile(t, machine, t.Context(), "/proc/mounts")

@@ -10,8 +10,8 @@ const ManifestVersion = 1
 
 // 客体架构与目标 ABI(N01/A04)。
 const (
-	ArchitectureRV64 = "riscv64"
-	ABILinuxRV64     = "linux-rv64gc"
+	ArchitectureInProcess = "in-process"
+	ABIGoModel            = "assistant-go"
 )
 
 // FileEntry 记录镜像文件的内容身份、权限与类型(N01):启动前可逐项

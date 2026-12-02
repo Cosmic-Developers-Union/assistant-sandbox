@@ -3,7 +3,6 @@ package shell
 import (
 	"bytes"
 	"context"
-	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -17,8 +16,6 @@ import (
 	"github.com/Cosmic-Developers-Union/assistant-sandbox/vm/fd"
 	"github.com/Cosmic-Developers-Union/assistant-sandbox/vm/identity"
 	"github.com/Cosmic-Developers-Union/assistant-sandbox/vm/proc"
-	"mvdan.cc/sh/v3/interp"
-	"mvdan.cc/sh/v3/syntax"
 )
 
 func TestDynamicScriptsAndUnavailableShellCapabilities(t *testing.T) {
@@ -73,43 +70,6 @@ func TestRunnerCannotBypassProcessBudgetOrMissingCapabilities(t *testing.T) {
 			if len(kernel.Processes()) != 2 {
 				t.Fatal(script, kernel.Processes())
 			}
-		}
-	}
-}
-
-type failingBridge struct{ err error }
-
-func (f failingBridge) Call(context.Context, uint64, string, []byte) ([]byte, error) {
-	return nil, f.err
-}
-func TestExtensionKeepsCapabilityAndBridgeErrors(t *testing.T) {
-	if err := exchangeExtension(t.Context(), nil, interp.HandlerContext{}, nil); !errors.Is(err, errno.Invalid) {
-		t.Fatal(err)
-	}
-	sentinel := errors.New("桥接失败")
-	for _, mode := range []string{"proc", "host", "bridge"} {
-		runner, _ := interp.New(interp.Dir(t.TempDir()), interp.StdIO(strings.NewReader(""), io.Discard, io.Discard), interp.ExecHandlers(func(_ interp.ExecHandlerFunc) interp.ExecHandlerFunc {
-			return func(ctx context.Context, args []string) error {
-				table := fd.New()
-				h := interp.HandlerCtx(ctx)
-				table.Attach(2, fd.Streams{Input: h.Stdin, Output: h.Stdout, Error: h.Stderr})
-				p := proc.Proc{ID: 2, Resources: capability.Set{FD: table, Bridge: failingBridge{sentinel}}}
-				if mode == "proc" {
-					p = proc.Proc{}
-				}
-				if mode == "host" {
-					p.Resources = capability.Set{FD: table}
-				}
-				return extension(proc.WithContext(ctx, p), args)
-			}
-		}))
-		tree, _ := syntax.NewParser().Parse(strings.NewReader("extension"), "")
-		err := runner.Run(t.Context(), tree)
-		if mode == "bridge" && !errors.Is(err, sentinel) {
-			t.Fatal(err)
-		}
-		if mode != "bridge" && !errors.Is(err, errno.NotImplemented) {
-			t.Fatal(mode, err)
 		}
 	}
 }

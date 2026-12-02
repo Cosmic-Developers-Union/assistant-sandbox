@@ -48,8 +48,6 @@ type session struct {
 	sink *mutableSink
 }
 
-const extensionProgram = "@wasi"
-
 func (s *session) close() {
 	if err := s.kernel.Finish(s.parent.Parent, s.parent.ID, vm.ExitStatus{}); err == nil {
 		// H10/K10:Finish 不再自动回收,会话关闭时由 init 收回外壳。
@@ -78,13 +76,6 @@ func Programs(factory bash.RunnerFactory) (executable.Registry, error) {
 			return 0, err
 		})
 	}
-	entries[extensionProgram] = executable.Func(func(ctx context.Context, p proc.Proc) (uint8, error) {
-		err := extension(ctx, p.Args)
-		if status, ok := errors.AsType[interp.ExitStatus](err); ok {
-			return uint8(status), nil
-		}
-		return 0, err
-	})
 	return executable.New(entries)
 }
 
@@ -319,21 +310,15 @@ func newRunner(kernel *vm.Kernel, parent proc.Proc, dir string, environment []st
 					return err
 				}
 				h := interp.HandlerCtx(ctx)
-				if args[0] == extensionProgram {
-					_, _ = fmt.Fprintf(h.Stderr, "未注册沙箱命令: %s\n", args[0])
-					return interp.ExitStatus(127)
-				}
 
 				_ = kernel.RunDueJobs(ctx)
 				child, err := kernel.Begin(p.ID, args[0], args[1:], h.Dir, envMap(h.Env), fd.Streams{Input: h.Stdin, Output: h.Stdout, Error: h.Stderr})
 				if err != nil {
-					if !errors.Is(err, errno.NotFound) {
-						return err
+					if errors.Is(err, errno.NotFound) {
+						_, _ = fmt.Fprintf(h.Stderr, "未注册沙箱命令: %s\n", args[0])
+						return interp.ExitStatus(127)
 					}
-					child, err = kernel.Begin(p.ID, extensionProgram, args, h.Dir, envMap(h.Env), fd.Streams{Input: h.Stdin, Output: h.Stdout, Error: h.Stderr})
-					if err != nil {
-						return err
-					}
+					return err
 				}
 				runCtx := proc.WithContext(ctx, child)
 				if control != nil {
@@ -344,17 +329,7 @@ func newRunner(kernel *vm.Kernel, parent proc.Proc, dir string, environment []st
 				status, runErr := kernel.RunRegistered(runCtx, child)
 				finishErr := finishReaped(kernel, child, status)
 				if runErr != nil {
-					joined := errors.Join(runErr, finishErr)
-					if ctx.Err() != nil {
-						return joined
-					}
-					// 未注册命令经 @wasi 扩展兜底失败时按 Bash 报 127,
-					// 不把解释器整体置为退出(P14/P15)。
-					if !kernel.HasProgram(args[0]) {
-						_, _ = fmt.Fprintf(h.Stderr, "未注册沙箱命令: %s\n", args[0])
-						return interp.ExitStatus(127)
-					}
-					return joined
+					return errors.Join(runErr, finishErr)
 				}
 				if finishErr != nil {
 					return finishErr

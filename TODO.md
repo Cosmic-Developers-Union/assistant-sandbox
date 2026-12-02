@@ -1,5 +1,7 @@
 # 虚拟机开发任务清单
 
+> 此文件记录旧执行器的设计或验收。当前运行目标见 [Linux 客体和宿主平台](docs/adr/linux-guest-platform.md)。
+
 ## 本轮交付顺序：先发布 RISC-V 修复版，再搭建 linux/amd64 原生隔离后端
 
 第一阶段交付当前 RISC-V 版本的可下载产物。第二阶段让 x86-64 Linux 宿主在隔离环境内直接执行 x86-64 客体 ELF，复用现有 CLI 和会话契约。首个用户验收入口是打开真实终端，直接运行 `./assistant-sandbox`，在 shell 输入 `node`，然后粘贴下方的一整行。全程使用默认配置。

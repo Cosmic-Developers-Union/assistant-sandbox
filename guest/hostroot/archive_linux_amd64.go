@@ -2,10 +2,31 @@
 
 package hostroot
 
-import _ "embed"
+import (
+	"embed"
+	"io"
+	"sync"
+)
 
-//go:embed rootfs-amd64.tar.zst
-var embeddedArchive []byte
+//go:embed rootfs-amd64.tar.zst.part*
+var sdkRoot embed.FS
 
-// Archive 返回嵌入的固定镜像；调用方不得修改返回切片。
-func Archive() []byte { return embeddedArchive }
+var (
+	archiveOnce sync.Once
+	archiveData []byte
+)
+
+// Archive returns the compressed Debian SDK root filesystem.
+func Archive() []byte {
+	archiveOnce.Do(func() {
+		parts, err := embeddedParts(sdkRoot, "rootfs-amd64.tar.zst.part*")
+		if err != nil {
+			return
+		}
+		data, err := io.ReadAll(parts)
+		if err == nil {
+			archiveData = data
+		}
+	})
+	return archiveData
+}

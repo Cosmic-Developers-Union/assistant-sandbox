@@ -1,3 +1,3 @@
-//go:build !wasip1 && !linux
+//go:build !linux
 
 package filesystem

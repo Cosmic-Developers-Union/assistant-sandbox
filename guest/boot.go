@@ -5,10 +5,8 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/Cosmic-Developers-Union/assistant-sandbox/executor/elf"
 	"github.com/Cosmic-Developers-Union/assistant-sandbox/platform/entropy"
 	"github.com/Cosmic-Developers-Union/assistant-sandbox/platform/filesystem"
-	"github.com/Cosmic-Developers-Union/assistant-sandbox/platform/modules"
 	"github.com/Cosmic-Developers-Union/assistant-sandbox/userland/shell"
 	"github.com/Cosmic-Developers-Union/assistant-sandbox/vm"
 	"github.com/Cosmic-Developers-Union/assistant-sandbox/vm/capability"
@@ -69,13 +67,11 @@ func NewWithClockFS(dir string, environment []string, stdin io.Reader, stdout, s
 			Identity: identity.SingleUser{},
 			Clock:    clockOrVirtual(source),
 			Entropy:  entropy.NewProduction(),
-			Bridge:   modules.Modules{},
 
 			Resources: meters,
 		},
 		Programs: registry,
 		Meters:   meters,
-		Binaries: elf.Factory{},
 	}, 128)
 	if err != nil {
 		return nil, parent, err

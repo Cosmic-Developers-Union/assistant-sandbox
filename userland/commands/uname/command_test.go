@@ -15,7 +15,7 @@ func TestCommandContract(t *testing.T) {
 	}{
 		{nil, "Linux\n"},
 		{[]string{"-s"}, "Linux\n"},
-		{[]string{"-m"}, "riscv64\n"},
+		{[]string{"-m"}, "virtual\n"},
 		{[]string{"-r"}, "sandbox\n"},
 	} {
 		result := commandtest.Run(t, Run, dir, test.args, "")
@@ -24,7 +24,7 @@ func TestCommandContract(t *testing.T) {
 		}
 	}
 	result := commandtest.Run(t, Run, dir, []string{"-a"}, "")
-	if result.Code != 0 || !strings.Contains(result.Stdout, "riscv64") || !strings.Contains(result.Stdout, "assistant") {
+	if result.Code != 0 || !strings.Contains(result.Stdout, "virtual") || !strings.Contains(result.Stdout, "assistant") {
 		t.Fatalf("-a: %+v", result)
 	}
 	for _, args := range [][]string{{"operand"}, {"--bad"}, {"--help"}} {

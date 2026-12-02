@@ -25,11 +25,11 @@ func TestNativeGuestLanguagesAndNativeExtensions(t *testing.T) {
 	defer func() { _ = machine.Close(t.Context()) }()
 
 	work := filepath.Join(machine.Root(), "work")
-	stageNativeLanguageFile(t, "../internal/guest/testdata/nodejs/q23/q23_addon_x86_64.node", filepath.Join(work, "q23_addon_x86_64.node"), 0o755)
+	stageNativeLanguageFile(t, "../testdata/hostnative/q23_addon_x86_64.node", filepath.Join(work, "q23_addon_x86_64.node"), 0o755)
 	// The fixed fixture is named q06_bad, but its initializer is
 	// PyInit_q06_native. A generic .so suffix also avoids coupling the test
 	// to the hostroot's Python ABI suffix.
-	stageNativeLanguageFile(t, "../internal/guest/testdata/python312/q06_bad.cpython-312-x86_64-linux-gnu.so", filepath.Join(work, "q06_native.so"), 0o755)
+	stageNativeLanguageFile(t, "../testdata/hostnative/q06_bad.cpython-312-x86_64-linux-gnu.so", filepath.Join(work, "q06_native.so"), 0o755)
 	stageNativeLanguageScript(t, work, "language-server.js", nativeLanguageServerScript)
 	stageNativeLanguageScript(t, work, "language-node.js", nativeLanguageNodeScript)
 	stageNativeLanguageScript(t, work, "language-python.py", nativeLanguagePythonScript)
@@ -87,7 +87,7 @@ func TestNativeGuestLanguagesAndNativeExtensions(t *testing.T) {
 		t.Fatalf("unexpected Node loopback response: %+v", nodeResult.HTTP)
 	}
 
-	if pythonResult.ExecPath != "/usr/bin/python3.12" || pythonResult.Machine != "x86_64" || pythonResult.PointerBits != 64 {
+	if pythonResult.ExecPath != "/usr/bin/python3" || pythonResult.Machine != "x86_64" || pythonResult.PointerBits != 64 {
 		t.Fatalf("unexpected Python interpreter: %+v", pythonResult)
 	}
 	if pythonResult.AddonSum != 5 {
@@ -96,7 +96,7 @@ func TestNativeGuestLanguagesAndNativeExtensions(t *testing.T) {
 	if pythonResult.NodeWork != "node-write" || pythonResult.Work != "python-write" {
 		t.Fatalf("unexpected Python /work round trip: %+v", pythonResult)
 	}
-	if pythonResult.Child.ExecPath != "/usr/bin/python3.12" || pythonResult.Child.Machine != "x86_64" || pythonResult.Child.PointerBits != 64 ||
+	if pythonResult.Child.ExecPath != "/usr/bin/python3" || pythonResult.Child.Machine != "x86_64" || pythonResult.Child.PointerBits != 64 ||
 		pythonResult.Child.NodeWork != "node-write" || pythonResult.Child.Work != "python-write" {
 		t.Fatalf("unexpected Python subprocess result: %+v", pythonResult.Child)
 	}
@@ -181,7 +181,7 @@ while [ ! -s /work/language-server.port ]; do
   [ "$attempt" -lt 100000 ] || exit 1
 done
 /usr/bin/node /work/language-node.js
-/usr/bin/python3.12 /work/language-python.py
+/usr/bin/python3 /work/language-python.py
 wait "$server"
 `
 

@@ -36,13 +36,19 @@ func parseDisks(arguments []string, sharedWork bool) (system string, mounts []di
 		if path.Clean(target) != target || image == "" {
 			return "", nil, fmt.Errorf("invalid disk mount %q, expected /guest/mount=image.qcow2", argument)
 		}
+		if target == "/work" {
+			target = guestWorkspace
+		}
 		for _, reserved := range []string{"/dev", "/proc", "/run", "/sys"} {
 			if target == reserved || strings.HasPrefix(target, reserved+"/") {
 				return "", nil, fmt.Errorf("disk mount %q would overlap a runtime filesystem", target)
 			}
 		}
-		if target == "/work" && sharedWork {
-			return "", nil, errors.New("--dir and --disk /work=… both configure /work")
+		if target == guestHome {
+			return "", nil, errors.New("a data disk cannot replace the guest home directory")
+		}
+		if target == guestWorkspace && sharedWork {
+			return "", nil, errors.New("--dir and --disk both configure $HOME/workspace")
 		}
 		if targets[target] {
 			return "", nil, fmt.Errorf("disk mount point %q is used more than once", target)

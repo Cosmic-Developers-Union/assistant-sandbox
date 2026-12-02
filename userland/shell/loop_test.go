@@ -2,15 +2,11 @@ package shell
 
 import (
 	"bytes"
-	"context"
 	"encoding/json/v2"
 	"errors"
 	"io"
 	"strings"
 	"testing"
-
-	"mvdan.cc/sh/v3/interp"
-	"mvdan.cc/sh/v3/syntax"
 )
 
 type failedWriter struct{}
@@ -46,36 +42,5 @@ func TestLoopProtocolFailuresAndTermination(t *testing.T) {
 	}
 	if err := loop(t.Context(), strings.NewReader("{\"ID\":1,\"Command\":\"true\",\"OutputLimit\":8}\n"), failedWriter{}, t.TempDir(), nil); !errors.Is(err, io.ErrClosedPipe) {
 		t.Fatal(err)
-	}
-}
-
-func TestExtensionProtocolAndOutputFailures(t *testing.T) {
-	for _, tc := range []struct {
-		response string
-		stdin    io.Reader
-		writer   io.Writer
-		wantErr  bool
-	}{
-		{`{"Code":0,"Stdout":"result","Stderr":"diagnostic"}`, strings.NewReader("input"), new(bytes.Buffer), false},
-		{`{"Code":7,"Stdout":"","Stderr":"failed"}`, nil, new(bytes.Buffer), true},
-		{`{`, nil, new(bytes.Buffer), true},
-		{`{"Code":0,"Stdout":"result","Stderr":""}`, nil, failedWriter{}, true},
-		{`{"Code":0,"Stdout":"","Stderr":"diagnostic"}`, nil, failedWriter{}, true},
-
-		{`{}`, strings.NewReader(strings.Repeat("x", 1<<20+1)), new(bytes.Buffer), true},
-	} {
-		runner, err := interp.New(interp.Dir(t.TempDir()), interp.StdIO(tc.stdin, tc.writer, tc.writer), interp.ExecHandlers(func(_ interp.ExecHandlerFunc) interp.ExecHandlerFunc {
-			return func(ctx context.Context, args []string) error {
-				return extensionWith(ctx, args, func(request, response []byte) uint32 { copy(response, tc.response); return uint32(len(tc.response)) })
-			}
-		}))
-		if err != nil {
-			t.Fatal(err)
-		}
-		tree, _ := syntax.NewParser().Parse(strings.NewReader("extension"), "")
-		err = runner.Run(t.Context(), tree)
-		if (err != nil) != tc.wantErr {
-			t.Fatal(tc.response, err)
-		}
 	}
 }

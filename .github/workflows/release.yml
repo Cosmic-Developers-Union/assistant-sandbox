@@ -18,9 +18,6 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      # B09:发布门禁——标签提交必须先通过 Test 工作流的全部任务
-      # (light/integration/differential/s4/runtime);等待其完成,
-      # 结论非 success 即拒绝发布。
       - name: Require Test workflow success for this tag
         env:
           GH_TOKEN: ${{ github.token }}
@@ -60,7 +57,7 @@ jobs:
           release=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" |
             jq -sc --arg tag "$RELEASE_TAG" 'map(.[]) | map(select(.tag_name == $tag))')
           if [ "$release" = '[]' ]; then
-            gh release create "$RELEASE_TAG" dist/* --verify-tag --generate-notes --draft
+            gh release create "$RELEASE_TAG" dist/assistant-sandbox-linux-amd64 dist/SBOM.txt dist/SHA256SUMS --verify-tag --generate-notes --draft
           else
             if ! jq -e --arg tag "$RELEASE_TAG" '
               length == 1 and .[0].draft and .[0].tag_name == $tag
@@ -68,7 +65,7 @@ jobs:
               echo "Refusing to modify an existing published release or ambiguous draft" >&2
               exit 1
             fi
-            gh release upload "$RELEASE_TAG" dist/* --clobber
+            gh release upload "$RELEASE_TAG" dist/assistant-sandbox-linux-amd64 dist/SBOM.txt dist/SHA256SUMS --clobber
           fi
       - name: Download and verify release in an empty directory
         env:
@@ -81,25 +78,11 @@ jobs:
           gh release download "$RELEASE_TAG" -D "$download"
           cmp dist/SHA256SUMS "$download/SHA256SUMS"
           sh testdata/release/verify-download.sh "$download" "$RELEASE_TAG"
-      - name: Verify downloaded default CLI through real PTY
-        env:
-          RELEASE_TAG: ${{ github.ref_name }}
+      - name: Verify downloaded CLI through a real PTY
         run: |
           download="$RUNNER_TEMP/release-download"
-          mkdir -p "$RUNNER_TEMP/release-pty"
-          docker run --rm --privileged --cgroupns=host \
-            -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
-            -v "$download":/download:ro \
-            -v "$PWD/testdata/release":/scripts:ro \
-            -v "$RUNNER_TEMP/release-pty":/out \
-            python:3.12.16-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64 \
-            sh -c 'PATH=/nonexistent /usr/local/bin/python3 /scripts/pty-node-check.py /download/assistant-sandbox-linux-amd64 /out/native-x11.pty.log --expect-backend linux/amd64 --expect-arch x64'
-      - name: Make release PTY evidence readable
-        if: always()
-        run: |
-          if [ -d "$RUNNER_TEMP/release-pty" ]; then
-            sudo chmod -R a+rX "$RUNNER_TEMP/release-pty"
-          fi
+          PATH=/nonexistent /usr/bin/python3 testdata/release/pty-node-check.py \
+            "$download/assistant-sandbox-linux-amd64" "$RUNNER_TEMP/release-pty/guest.log"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

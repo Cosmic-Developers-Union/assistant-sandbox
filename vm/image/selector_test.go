@@ -28,7 +28,7 @@ func TestCatalogSelectsOnlyVerifiedImages(t *testing.T) {
 	if err := catalog.Add("damaged", damaged); err != nil {
 		t.Fatal(err)
 	}
-	requirements := Requirements{Version: ManifestVersion, Architecture: ArchitectureRV64, ABI: ABILinuxRV64, Entry: "/bin/python3"}
+	requirements := Requirements{Version: ManifestVersion, Architecture: ArchitectureInProcess, ABI: ABIGoModel, Entry: "/bin/python3"}
 	if _, err := catalog.Select(ctx, "good", requirements); err != nil {
 		t.Fatalf("可用镜像: %v", err)
 	}

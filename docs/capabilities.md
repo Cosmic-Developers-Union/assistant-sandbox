@@ -1,5 +1,7 @@
 # 版本化能力报告(U11)
 
+> 此文件记录旧执行器的设计或验收。当前运行目标见 [Linux 客体和宿主平台](adr/linux-guest-platform.md)。
+
 报告版本:2026-11-27,对应 TODO 当前 HEAD。所有“通过”项均在真实
 Linux 客体执行路径中运行,不以宿主 Python/Node/gcc 代替客体运行时。
 

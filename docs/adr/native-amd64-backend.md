@@ -1,5 +1,7 @@
 # linux/amd64 原生隔离后端 ADR（X01）
 
+> 此文件记录旧执行器的设计或验收。当前运行目标见 [Linux 客体和宿主平台](linux-guest-platform.md)。
+
 状态：已采纳（2026-11-27），作为
 [VM 架构 ADR](vm-architecture.md) 的原生执行后端补充。取代本决策须新增 ADR，
 并同步 `TODO.md` 的 X 组与发布矩阵。

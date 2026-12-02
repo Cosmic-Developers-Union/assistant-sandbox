@@ -12,7 +12,7 @@ import (
 
 func manifestFixture(t *testing.T) *Memory {
 	t.Helper()
-	img, err := New(ABILinuxRV64, "/bin/python3", map[string][]byte{
+	img, err := New(ABIGoModel, "/bin/python3", map[string][]byte{
 		"/bin/python3": []byte("python-bytes"),
 		"/lib/libc.so": []byte("libc-bytes"),
 	})
@@ -31,8 +31,8 @@ func TestManifestRecordsArchitectureABIEntryFilesAndDependencies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if manifest.Version != ManifestVersion || manifest.Architecture != ArchitectureRV64 ||
-		manifest.ABI != ABILinuxRV64 || manifest.Entry != "/bin/python3" {
+	if manifest.Version != ManifestVersion || manifest.Architecture != ArchitectureInProcess ||
+		manifest.ABI != ABIGoModel || manifest.Entry != "/bin/python3" {
 		t.Fatalf("清单头=%+v", manifest)
 	}
 	if len(manifest.Files) != 2 || manifest.Files[0].Path != "/bin/python3" || manifest.Files[0].Mode != 0o755 {
@@ -67,7 +67,7 @@ func TestManifestValidationRejectsIncompatibleImages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	good := Requirements{Version: ManifestVersion, Architecture: ArchitectureRV64, ABI: ABILinuxRV64, Entry: "/bin/python3", Digest: manifest.Digest}
+	good := Requirements{Version: ManifestVersion, Architecture: ArchitectureInProcess, ABI: ABIGoModel, Entry: "/bin/python3", Digest: manifest.Digest}
 	if err := Verify(context.Background(), img, good); err != nil {
 		t.Fatalf("兼容镜像应通过: %v", err)
 	}
@@ -120,7 +120,7 @@ func TestDecodeRejectsUnknownVersionAndMalformedJSON(t *testing.T) {
 	if _, err := DecodeManifest([]byte("{")); !errors.Is(err, errno.Version) {
 		t.Fatalf("损坏 JSON err=%v", err)
 	}
-	encoded := []byte(`{"version":99,"digest":"sha256:` + strings.Repeat("0", 64) + `","abi":"x","entry":"/e","architecture":"riscv64"}`)
+	encoded := []byte(`{"version":99,"digest":"sha256:` + strings.Repeat("0", 64) + `","abi":"x","entry":"/e","architecture":"in-process"}`)
 	if _, err := DecodeManifest(encoded); !errors.Is(err, errno.Version) {
 		t.Fatalf("未知版本 err=%v", err)
 	}

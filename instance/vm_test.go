@@ -1,18 +1,14 @@
 package instance
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"io"
-	"strings"
 	"testing"
 	"time"
 
-	"github.com/Cosmic-Developers-Union/assistant-sandbox/internal/guest"
 	"github.com/Cosmic-Developers-Union/assistant-sandbox/vm/errno"
 	"github.com/Cosmic-Developers-Union/assistant-sandbox/vm/executable"
-	"github.com/Cosmic-Developers-Union/assistant-sandbox/vm/fd"
 	vmfs "github.com/Cosmic-Developers-Union/assistant-sandbox/vm/fs"
 	"github.com/Cosmic-Developers-Union/assistant-sandbox/vm/proc"
 )
@@ -93,29 +89,7 @@ func TestVMConnectionsShareProcessTable(t *testing.T) {
 	if machine.Kernel() == other.Kernel() {
 		t.Fatal("两台 VM 必须拥有独立的内核实例")
 	}
-	// 客体 ELF 放在 VM 的文件系统里:执行链覆盖客体文件系统、解析器
-	// 与 RV64 执行器。
-	if err := writeProbe(t, machine); err != nil {
-		t.Fatal(err)
-	}
-	output := &bytes.Buffer{}
-	probe, err := first.Exec(t.Context(), ExecSpec{
-		Program: "/probe",
-		Streams: fd.Streams{Output: output},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	state, err := first.Wait(t.Context(), probe.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if state.ExitCode != 42 {
-		t.Fatalf("退出码=%d want 42", state.ExitCode)
-	}
-	if !strings.Contains(output.String(), "guest-ok") {
-		t.Fatalf("输出=%q want 含 guest-ok", output.String())
-	}
+
 }
 
 // TestVMConnectionsShareRootFilesystem 验证 C03:同一 VM 的连接共享
@@ -205,20 +179,6 @@ func TestVMDisconnectKeepsDevicesAlive(t *testing.T) {
 	if _, err := connection.Exec(t.Context(), ExecSpec{Program: "echo"}); !errors.Is(err, errno.Cancelled) {
 		t.Fatalf("断开后的连接应拒绝执行: %v", err)
 	}
-}
-
-// writeProbe 把静态 RV64 探针写入 VM 的客体文件系统。
-func writeProbe(t *testing.T, machine *VM) error {
-	t.Helper()
-	file, err := machine.Filesystem().Open(t.Context(), "/probe", vmfs.Create|vmfs.ReadWrite, 0o755)
-	if err != nil {
-		return err
-	}
-	if _, err := file.Write(guest.Probe()); err != nil {
-		_ = file.Close()
-		return err
-	}
-	return file.Close()
 }
 
 // writeNull 向 /dev/null 写入,验证设备仍挂载可用。

@@ -1,10 +1,9 @@
 package hostroot
 
 import (
-	"archive/tar"
 	"bytes"
 	"context"
-	_ "embed"
+	"embed"
 	"errors"
 	"fmt"
 	"io"
@@ -23,11 +22,14 @@ var umlLoader []byte
 //go:embed uml-libc-amd64.zst
 var umlLibc []byte
 
-//go:embed uml-alpine-amd64.qcow2.zst
-var umlAlpine []byte
+//go:embed uml-bootstrap-amd64.zst
+var umlBootstrap []byte
 
-//go:embed uml-debian-amd64.qcow2.zst
-var umlDebian []byte
+//go:embed uml-debian-amd64.qcow2.zst.part*
+var umlDebian embed.FS
+
+//go:embed uml-debian-amd64.index
+var umlDebianIndex []byte
 
 //go:embed uml-system-amd64.qcow2.zst
 var umlSystem []byte
@@ -38,11 +40,16 @@ var umlData []byte
 //go:embed uml-apt-relay-amd64.zst
 var umlRelay []byte
 
-func UMLRoot(debian bool) (*qcowfs.Image, error) {
-	if debian {
-		return openUMLImage(umlDebian)
+func UMLRoot() (*qcowfs.Image, error) {
+	parts, err := openImageParts(umlDebian, "uml-debian-amd64.qcow2.zst.part*")
+	if err != nil {
+		return nil, err
 	}
-	return openUMLImage(umlAlpine)
+	reader, err := newFramedImage(parts, umlDebianIndex, debianQCOWBytes)
+	if err != nil {
+		return nil, err
+	}
+	return qcowfs.OpenImage(reader, debianQCOWBytes)
 }
 
 func UMLSystemTemplate() (*qcowfs.Image, error) { return openUMLImage(umlSystem) }
@@ -104,34 +111,32 @@ func WriteUMLRuntime(loader, libc io.Writer) error {
 }
 
 // WriteUMLInitramfs writes the early boot environment and session script.
-func WriteUMLInitramfs(ctx context.Context, destination io.Writer, session string, debian, layered bool, systemFilesystem string, imported []byte) error {
+func WriteUMLInitramfs(ctx context.Context, destination io.Writer, session, systemFilesystem string, imported []byte) error {
 	image := &newcArchive{destination: destination}
-	for _, dir := range []string{"bin", "dev", "lib", "root", "lower", "state"} {
+	for _, dir := range []string{"bin", "dev", "root", "lower", "state"} {
 		if err := image.add(dir, 0o040755, 0, 0, 0, nil); err != nil {
 			return err
 		}
 	}
-	tools := map[string]bool{"bin/busybox": true, "lib/ld-musl-x86_64.so.1": true}
-	foundTools := errors.New("found UML boot tools")
-	err := walkArchive(ctx, Archive(), func(name string, header *tar.Header, data io.Reader) error {
-		if !tools[name] {
-			return nil
-		}
-		if err := image.add(name, 0o100755, header.Size, 0, 0, data); err != nil {
+	decoder, err := zstd.NewReader(nil, zstd.WithDecoderConcurrency(1))
+	if err != nil {
+		return err
+	}
+	defer decoder.Close()
+	for _, tool := range []struct {
+		name string
+		data []byte
+	}{{"bin/busybox", umlBootstrap}, {"assistant-apt", umlRelay}} {
+		if err := ctx.Err(); err != nil {
 			return err
 		}
-		delete(tools, name)
-		if len(tools) == 0 {
-			return foundTools
+		data, err := decoder.DecodeAll(tool.data, nil)
+		if err != nil {
+			return err
 		}
-		return nil
-	})
-	if !errors.Is(err, foundTools) {
-		return errors.Join(errors.New("incomplete UML bootstrap"), err)
-	}
-	const linker = "ld-musl-x86_64.so.1"
-	if err := image.add("lib/libc.musl-x86_64.so.1", 0o120777, int64(len(linker)), 0, 0, strings.NewReader(linker)); err != nil {
-		return err
+		if err := image.add(tool.name, 0o100755, int64(len(data)), 0, 0, bytes.NewReader(data)); err != nil {
+			return err
+		}
 	}
 	if err := image.add("dev/ubda", 0o060600, 0, 98, 0, nil); err != nil {
 		return err
@@ -150,20 +155,6 @@ func WriteUMLInitramfs(ctx context.Context, destination io.Writer, session strin
 			return err
 		}
 	}
-	if debian {
-		decoder, err := zstd.NewReader(nil, zstd.WithDecoderConcurrency(1))
-		if err != nil {
-			return err
-		}
-		data, err := decoder.DecodeAll(umlRelay, nil)
-		decoder.Close()
-		if err != nil {
-			return err
-		}
-		if err := image.add("assistant-apt", 0o100755, int64(len(data)), 0, 0, bytes.NewReader(data)); err != nil {
-			return err
-		}
-	}
 	if len(imported) > 0 {
 		if err := image.add("assistant-import.tar", 0o100600, int64(len(imported)), 0, 0, bytes.NewReader(imported)); err != nil {
 			return err
@@ -172,33 +163,30 @@ func WriteUMLInitramfs(ctx context.Context, destination io.Writer, session strin
 	const start = `#!/bin/busybox sh
 set -e
 `
-	mount := "/bin/busybox mount -t ext4 /dev/ubda /root\n"
-	if layered {
-		mount = "/bin/busybox mount -t ext4 -o ro,noload /dev/ubda /lower\n"
-		if systemFilesystem == "btrfs" {
-			mount += `/bin/busybox mount -t btrfs -o subvolid=5 /dev/ubdb /state
+	mount := "/bin/busybox mount -t ext4 -o ro,noload /dev/ubda /lower\n"
+	if systemFilesystem == "btrfs" {
+		mount += `/bin/busybox mount -t btrfs -o subvolid=5 /dev/ubdb /state
 /bin/busybox mkdir -p /state/assistant-system/upper /state/assistant-system/work
 /bin/busybox mount -t overlay -o lowerdir=/lower,upperdir=/state/assistant-system/upper,workdir=/state/assistant-system/work overlay /root
 `
-		} else {
-			mount += `/bin/busybox mount -t ext4 /dev/ubdb /state
+	} else {
+		mount += `/bin/busybox mount -t ext4 /dev/ubdb /state
 /bin/busybox mount -t overlay -o lowerdir=/lower,upperdir=/state/upper,workdir=/state/work overlay /root
 `
-		}
 	}
 	const run = `
 if [ -f /assistant-import.tar ]; then
     /bin/busybox tar -x -f /assistant-import.tar -C /root
     /bin/busybox sync -f /root
 fi
-/bin/busybox mkdir -p /root/dev /root/run /root/work /root/proc /root/sys /root/tmp
+/bin/busybox mkdir -p /root/dev /root/run /root/proc /root/sys /root/tmp
 /bin/busybox mount -t devtmpfs devtmpfs /root/dev
 /bin/busybox mount -t tmpfs tmpfs /root/run
-/bin/busybox cp /assistant-session /root/run/assistant-session
-/bin/busybox cp /bin/busybox /root/run/busybox
-/bin/busybox cp /lib/ld-musl-x86_64.so.1 /root/run/ld-musl
-if [ -x /assistant-apt ]; then /bin/busybox cp /assistant-apt /root/run/assistant-apt; fi
-exec /bin/busybox switch_root /root /bin/sh /run/assistant-session
+/bin/busybox mkdir -m 0700 /root/run/assistant-sandbox
+/bin/busybox cp /assistant-session /root/run/assistant-sandbox/session
+/bin/busybox cp /bin/busybox /root/run/assistant-sandbox/busybox
+/bin/busybox cp /assistant-apt /root/run/assistant-sandbox/apt-relay
+exec /bin/busybox switch_root /root /bin/sh /run/assistant-sandbox/session
 `
 	init := start + mount + run
 	if err := image.add("assistant-session", 0o100600, int64(len(session)), 0, 0, strings.NewReader(session)); err != nil {

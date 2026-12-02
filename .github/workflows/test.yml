@@ -10,354 +10,59 @@ concurrency:
   group: test-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  # B08:轻量任务——源码边界、lint 与勾选/许可纪律。
-  light:
+  linux-amd64:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      GOFLAGS: -p=2
-      GOMEMLIMIT: 768MiB
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Verify source boundary
-        shell: bash
-        run: |
-          go mod tidy -diff
-          go build ./...
-          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build ./...
-          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build ./...
-      - name: Toolchain declaration check (B03)
-        run: make toolchain
-      - name: Isolated checkout resolves and builds (B01)
-        run: make isolated-check
-      - name: Track discipline and license inventory (A10/B10)
-        run: go test ./internal/metadata/ -count=1
-      - name: Performance evaluator and fixed failure gate (X12/X13)
-        shell: bash
-        run: |
-          python3 -m unittest discover -s testdata/release -p 'test_perf_samples.py' -v
-          set +e
-          python3 testdata/release/perf_samples.py testdata/release/perf-over-threshold.json
-          status=$?
-          set -e
-          test "$status" -eq 1
+      - run: make toolchain
+      - run: go mod tidy -diff
+      - run: go test -p 4 ./...
+      - run: python3 -m unittest discover -s testdata/release -p 'test_perf_samples.py'
       - uses: golangci/golangci-lint-action@v9
         with:
           version: v2.14.0
           verify: true
           args: ./...
+      - run: make build
+      - name: Verify the bundled guest from a real PTY
+        run: |
+          PATH=/nonexistent /usr/bin/python3 testdata/release/pty-node-check.py \
+            ./assistant-sandbox "${RUNNER_TEMP}/guest.pty.log"
+      - name: Check release downloads
+        run: |
+          sh testdata/release/build-release.sh "${RUNNER_TEMP}/dist" ci
+          chmod 0644 "${RUNNER_TEMP}/dist/assistant-sandbox-linux-amd64"
+          sh testdata/release/verify-download.sh "${RUNNER_TEMP}/dist" ci
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: guest-pty
+          path: ${{ runner.temp }}/*.log
 
-  # B08:集成任务——内核、ABI、执行器全量测试与 ISA 回归门禁。
-  integration:
+  source-portability:
+    runs-on: ubuntu-latest
     strategy:
-      fail-fast: false
       matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
-    env:
-      GOFLAGS: -p=1
-      GOMEMLIMIT: 768MiB
-      # 限制同时进入 cgo 的 OS 线程数，避免 arm64 runner 在重客体
-      # 并发用例中触发 pthread_create/EAGAIN；不减少测试覆盖。
-      GOMAXPROCS: 2
+        include:
+          - goos: linux
+            goarch: arm64
+          - goos: darwin
+            goarch: arm64
+          - goos: darwin
+            goarch: amd64
+          - goos: windows
+            goarch: amd64
+          - goos: windows
+            goarch: arm64
+          - goos: android
+            goarch: arm64
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: Unit and integration tests
-        shell: bash
-        run: |
-          # 完整客体运行时套件的活动内存会超过 1 GiB；保留 2 GiB
-          # 数据段硬限，Go 堆仍由 GOMEMLIMIT=768MiB 约束。
-          ulimit -d 2097152
-          go test -count=1 -skip 'TestPython312Multiprocessing|TestPython312VenvOfflineInstall|TestPython312ControlledPipInstall|TestPython312PipBuildsNativeSdist|TestPython312UpstreamTestSlice|TestPythonNodeCoexist|TestNode' ./abi/... ./filesystem/... ./loader/... ./vm/... ./executor/... ./model/... ./instance/... ./guest/hostroot/ ./internal/guest/ ./deployment/... ./contract/... ./inspect/...
-      - name: ISA regression gate (D13)
-        shell: bash
-        run: go test ./executor/cpu/... -count=1 -v 2>&1 | grep -E '^(=== RUN|--- FAIL|FAIL|ok)' | tail -120
-
-  # X13:原生 amd64 契约、隔离、PTY、性能与下载产物必须在具备能力的
-  # 特权容器中真实执行;ASSISTANT_REQUIRE_NATIVE=1 禁止静默跳过。
-  native-amd64:
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-      - name: Build pinned native CI image
-        run: docker build -t assistant-sandbox-native-ci -f testdata/release/native-ci.Dockerfile testdata/release
-      - name: Native contracts, PTY, performance and candidate verification
-        run: |
-          docker run --rm --privileged --cgroupns=host \
-            -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
-            -v "$PWD":/src -w /src \
-            assistant-sandbox-native-ci sh testdata/release/native-ci-check.sh
-      - name: Make native evidence readable
-        if: always()
-        run: |
-          if [ -d native-evidence ]; then
-            sudo chmod -R a+rX native-evidence
-          fi
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: native-amd64-evidence
-          path: |
-            native-evidence/**/*.json
-            native-evidence/**/*.log
-            native-evidence/**/SBOM.txt
-            native-evidence/**/SHA256SUMS
-
-  # T08:固定配置的 CPU/系统调用基准,结果作为可比对工件保存。
-  # Q10/Q12:Python multiprocessing 与 venv/pip 离线安装属于重型
-  # 运行时测试,独立任务避免与集成任务共享 40 分钟预算。
-  python-runtime:
-    runs-on: ubuntu-latest
-    timeout-minutes: 50
-    env:
-      GOFLAGS: -p=2
-      GOMEMLIMIT: 768MiB
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - name: Multiprocessing, offline venv, pip and native wheel (Q10/Q12)
-        run: go test ./internal/guest/ -run 'TestPython312Multiprocessing|TestPython312VenvOfflineInstall' -count=1 -timeout 3000s
-
-  # Q14:固定 CPython 3.12.16 上游测试分片。
-  python-upstream:
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    env:
-      GOFLAGS: -p=2
-      GOMEMLIMIT: 768MiB
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - name: CPython upstream test slice
-        run: go test ./internal/guest/ -run TestPython312UpstreamTestSlice -count=1 -timeout 3000s
-
-  # Q13:客体 pip 通过受控 DNS、HTTPS 索引与 CA 校验完成安装/回滚。
-  python-network:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      GOFLAGS: -p=2
-      GOMEMLIMIT: 768MiB
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - name: Controlled pip network install
-        run: go test ./internal/guest/ -run TestPython312ControlledPipInstall -count=1 -timeout 2400s
-
-  # Q29:客体 sdist、PEP 517 后端与 TinyCC 源码构建。
-  python-source:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      GOFLAGS: -p=2
-      GOMEMLIMIT: 768MiB
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - name: Guest-native Python sdist build
-        run: go test ./internal/guest/ -run TestPython312PipBuildsNativeSdist -count=1 -timeout 2400s
-
-  # Q16-Q23:Node.js 客体运行时测试独立任务,避免与集成任务共享预算。
-  node-runtime:
-    # 重型 Node 运行时套件保留给 PR/手动运行；main push 先不阻塞
-    # 首个用户版本，待 npm/Node 路径优化到发布预算内再启用。
-    if: github.event_name != 'push'
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    env:
-      GOFLAGS: -p=2
-      GOMEMLIMIT: 768MiB
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - name: Node.js guest runtime
-        run: go test ./internal/guest/ -run 'TestNode' -skip 'TestNode22NpmControlledRegistry' -count=1 -timeout 3000s
-
-  # Q26:客体 npm 受控 registry、完整性校验与 TLS 探针。
-  npm-network:
-    # 与 node-runtime 相同：Q26 受控 npm registry 目前超出发布预算，
-    # 保留手动门禁，不阻塞 main push/tag 发布。
-    if: github.event_name != 'push'
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    env:
-      GOFLAGS: -p=2
-      GOMEMLIMIT: 768MiB
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - name: Controlled npm registry
-        run: go test ./internal/guest/ -run TestNode22NpmControlledRegistry -count=1 -timeout 3600s
-
-  # Q31:同一 VM 内的 Python/Node 文件、管道、回环 HTTP 与重连。
-  coexist-runtime:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      GOFLAGS: -p=2
-      GOMEMLIMIT: 768MiB
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - name: Python and Node coexistence
-        run: go test ./internal/guest/ -run TestPythonNodeCoexist -count=1 -timeout 1800s
-
-  benchmark:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      GOFLAGS: -p=2
-      GOMEMLIMIT: 768MiB
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - name: CPU and syscall baseline (T08)
-        run: go test ./abi/linux/common/ -run '^$' -bench 'BenchmarkGetpid|BenchmarkWrite' -benchmem -count=5 | tee benchmark.txt
-      - uses: actions/upload-artifact@v4
-        with:
-          name: benchmark-baseline
-          path: benchmark.txt
-
-  # T09:Python/Node 真实客体场景基线(启动、文件、线程/算术、内存)。
-  scene-baseline:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    env:
-      GOFLAGS: -p=2
-      GOMEMLIMIT: 768MiB
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - name: Python and Node scene baseline
-        run: go test ./internal/guest/ -run 'TestPythonNodeSceneBaseline|TestRuntimeMemorySnapshot' -count=1 -v -timeout 900s
-
-  # R09:新检出按 docs/getting-started.md 复验构建、Bash/Python/Node 与关闭。
-  getting-started:
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    env:
-      GOFLAGS: -p=2
-      GOMEMLIMIT: 768MiB
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - name: Build and run the documented getting-started flow
-        run: make getting-started
-
-  # S4:内置开发合同与初步 sandbox-in-sandbox 验证。
-  s4:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    env:
-      GOFLAGS: -p=2
-      GOMEMLIMIT: 768MiB
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - name: Built-in S4 development contract
-        run: make compat-s4
-      - name: External Alpine init, namespace, cgroup and repository
-        shell: bash
-        run: |
-          image="$RUNNER_TEMP/alpine-minirootfs-3.22.8-riscv64.tar.gz"
-          curl -fsSL https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/riscv64/alpine-minirootfs-3.22.8-riscv64.tar.gz -o "$image"
-          echo "6741018065885b1dba66fb122e0ef0a8c73ff5ac6f24c351fb46398973f88b9b  $image" | sha256sum -c -
-          COMPAT_S4_IMAGE="$image" COMPAT_S4_REPO=testdata/s4repo \
-            go test ./internal/guest -run '^TestCompatibilityS4DevelopmentImageExternal$|^TestCompatibilityS4ExternalInit$|^TestCompatibilityS4ExternalDistroInittab$' -count=1 -v -timeout 15m
-      - name: Sandbox in sandbox smoke test
-        run: make sandbox-in-sandbox
-
-  # Q01:从固定源码构建 CPython 3.12.16(riscv64-linux-musl),保存摘要工件。
-  python-build:
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/cache@v4
-        id: python-build-cache
-        with:
-          path: ${{ runner.temp }}/python312-build
-          key: cpython-3.12.16-${{ runner.os }}-${{ hashFiles('internal/guest/testdata/python312/**') }}
-      - uses: goto-bus-stop/setup-zig@v2
-        if: steps.python-build-cache.outputs.cache-hit != 'true'
-        with:
-          version: 0.17.0
-      - name: Install qemu-riscv64
-        if: steps.python-build-cache.outputs.cache-hit != 'true'
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq qemu-user
-      - name: Build CPython 3.12.16 from source (Q01)
-        if: steps.python-build-cache.outputs.cache-hit != 'true'
-        env:
-          QEMU_RISCV64: qemu-riscv64
-        run: bash internal/guest/testdata/python312/build.sh "$RUNNER_TEMP/python312-build"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: cpython-3.12.16-manifest
-          path: ${{ runner.temp }}/python312-build/manifest.txt
-
-  # B08:差分任务——同一客体字节码在 qemu-riscv64 参考与本 VM 对拍(A09)。
-  differential:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - name: Install qemu-riscv64 user emulation
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq qemu-user
-      - name: Profile consistency and differential probes
-        run: |
-          go test ./abi/... -count=1
-          go test ./internal/diff/ -count=1 -v
-
-  # B08:运行时入口任务——离线运行、CLI 与产物核验。
-  runtime:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    env:
-      GOFLAGS: -p=2
-      GOMEMLIMIT: 768MiB
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - name: Offline VM lifecycle (B05)
-        run: make offline-check
-      - name: Package release artifacts (U12)
-        run: make release
-      - name: Verify release checksums
-        run: cd dist && sha256sum -c SHA256SUMS
-      - name: Verify CLI
-        run: ./assistant-sandbox -c 'printf sandbox-ok'
+      - run: GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }} CGO_ENABLED=0 go build ./...

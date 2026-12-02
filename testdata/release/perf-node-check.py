@@ -31,11 +31,9 @@ from perf_samples import DEFAULT_GATE, evaluate_node_repl, evaluate_pair_samples
 BENCHMARK = "console.time('bench'); let s = 0; for (let i = 0; i < 1e8; i++) s += Math.sqrt(i); console.timeEnd('bench'); console.log(s);"
 RESULT = "666666661666.567"
 BITWISE_BENCHMARK = 'let t=Date.now(),s=0;for(let i=0;i<1e8;i++)s=(s+i)^i;console.log(s,Date.now()-t+" ms");'
-EXPECTED_NODE_VERSION = "v22.23.5"
-EXPECTED_PYTHON_VERSION = "3.12.16"
 GUEST_BACKEND = "linux/amd64"
 GUEST_NODE = "/usr/bin/node"
-GUEST_PYTHON = "/usr/bin/python3.12"
+GUEST_PYTHON = "/usr/bin/python3"
 PAIR_COUNT = 5
 
 PYTHON_STARTUP = "print(42)"
@@ -204,7 +202,7 @@ def collect_metadata(
     }
 
 
-def probe_guest(binary: Path, expected_node: str, expected_python: str) -> tuple[str, str]:
+def probe_guest(binary: Path, expected_node: str | None, expected_python: str | None) -> tuple[str, str]:
     command = (
         'if [ "$ASSISTANT_SANDBOX_BACKEND" != "linux/amd64" ]; then '
         'echo "wrong guest backend: $ASSISTANT_SANDBOX_BACKEND" >&2; exit 97; fi; '
@@ -225,14 +223,14 @@ def probe_guest(binary: Path, expected_node: str, expected_python: str) -> tuple
     lines = completed.stdout.splitlines()
     if len(lines) != 3 or lines[0] != GUEST_BACKEND:
         raise HarnessError(f"unexpected guest runtime probe output: {completed.stdout!r}")
-    if lines[1] != expected_node:
+    if expected_node is not None and lines[1] != expected_node:
         raise HarnessError(
             f"guest Node version {lines[1]!r} != expected {expected_node!r}"
         )
-    if not re.fullmatch(r"Python 3\.12\.\d+", lines[2]):
+    if not re.fullmatch(r"Python 3\.\d+\.\d+", lines[2]):
         raise HarnessError(f"unexpected guest Python version: {lines[2]!r}")
     guest_python = lines[2].removeprefix("Python ")
-    if guest_python != expected_python:
+    if expected_python is not None and guest_python != expected_python:
         raise HarnessError(
             f"guest Python version {guest_python!r} != expected {expected_python!r}"
         )
@@ -265,7 +263,7 @@ def run_node_repl(
         node_started = session.launch_started
         timings: dict[str, float] = {}
         if guest:
-            session.expect(b"sandbox:/work# ", startup_timeout, "initial shell prompt")
+            session.expect(b"sandbox:/root/workspace# ", startup_timeout, "initial shell prompt")
             node_started = time.monotonic()
             timings["shell_ready_seconds"] = node_started - session.launch_started
             session.send("node\n")
@@ -315,7 +313,7 @@ def run_node_repl(
         # Starting a second REPL avoids the first benchmark's lexical `s`.
         session.send(".exit\n")
         if guest:
-            session.expect(b"sandbox:/work# ", 10, "shell prompt between benchmarks")
+            session.expect(b"sandbox:/root/workspace# ", 10, "shell prompt between benchmarks")
             session.send("node\n")
         else:
             if session.finish() != 0:
@@ -334,11 +332,11 @@ def run_node_repl(
         exit_started = time.monotonic()
         session.send(".exit\n")
         if guest:
-            session.expect(b"sandbox:/work# ", 10, "shell prompt after Node SIGINT and exit")
+            session.expect(b"sandbox:/root/workspace# ", 10, "shell prompt after Node SIGINT and exit")
             timings["exit_seconds"] = time.monotonic() - exit_started
             session.send("printf 'shell-recovered-%s\\n' yes\n")
             session.expect(b"shell-recovered-yes\r\n", 10, "usable Bash after Node exit")
-            session.expect(b"sandbox:/work# ", 10, "shell prompt after command")
+            session.expect(b"sandbox:/root/workspace# ", 10, "shell prompt after command")
             session.send("exit\n")
         code = session.finish()
         if code != 0:
@@ -448,9 +446,9 @@ class GuestShell:
         self.session = PTYSession([str(binary), "--session"], transcript)
         self.counter = 0
         try:
-            self.session.expect(b"sandbox:/work# ", 180, "initial guest shell prompt")
+            self.session.expect(b"sandbox:/root/workspace# ", 180, "initial guest shell prompt")
             self.session.send("stty -echo\n")
-            self.session.expect(b"sandbox:/work# ", 30, "quiet guest shell prompt")
+            self.session.expect(b"sandbox:/root/workspace# ", 30, "quiet guest shell prompt")
         except BaseException:
             self.session.close()
             raise
@@ -479,7 +477,7 @@ class GuestShell:
         output = found.group(1).decode(errors="replace").replace("\r\n", "\n")
         output = strip_ansi(output.encode()).decode(errors="replace")
         status = int(found.group(2))
-        self.session.expect(b"sandbox:/work# ", 30, "guest shell prompt after scene")
+        self.session.expect(b"sandbox:/root/workspace# ", 30, "guest shell prompt after scene")
         if status != 0:
             raise HarnessError(f"guest scene exited {status}: {output!r}")
         return {"seconds": elapsed, "stdout": output, "stderr": "", "backend_asserted": GUEST_BACKEND}
@@ -672,8 +670,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--transcript-dir", type=Path)
     parser.add_argument("--host-node", default="node")
     parser.add_argument("--host-python", default="python3")
-    parser.add_argument("--expected-node-version", default=EXPECTED_NODE_VERSION)
-    parser.add_argument("--expected-python-version", default=EXPECTED_PYTHON_VERSION)
+    parser.add_argument("--expected-node-version")
+    parser.add_argument("--expected-python-version")
     parser.add_argument("--startup-timeout", type=float, default=15)
     parser.add_argument("--bench-timeout", type=float, default=60)
     parser.add_argument("--scene-timeout", type=float, default=300)
@@ -708,28 +706,21 @@ def main(argv: Sequence[str] | None = None) -> int:
             raise HarnessError(f"binary is not executable: {binary}")
         host_node = resolve_program(args.host_node)
         host_python = resolve_program(args.host_python)
-        metadata = collect_metadata(
-            binary, host_node, host_python, args.expected_node_version
-        )
-        report = new_report(metadata)
-        persist()
-        if metadata["node"]["host_version"] != args.expected_node_version:
-            raise HarnessError(
-                f"host Node version {metadata['node']['host_version']!r} "
-                f"!= expected {args.expected_node_version!r}"
-            )
-        if metadata["python"]["host_version"].removeprefix("Python ") != args.expected_python_version:
-            raise HarnessError(
-                f"host Python version {metadata['python']['host_version']!r} "
-                f"!= expected {args.expected_python_version!r}"
-            )
         guest_node, guest_python = probe_guest(
             binary, args.expected_node_version, args.expected_python_version
         )
-        if guest_node != metadata["node"]["host_version"]:
+        metadata = collect_metadata(binary, host_node, host_python, guest_node)
+        report = new_report(metadata)
+        persist()
+        if metadata["node"]["host_version"] != guest_node:
             raise HarnessError(
                 f"guest Node version {guest_node!r} != host Node version "
                 f"{metadata['node']['host_version']!r}"
+            )
+        if metadata["python"]["host_version"].removeprefix("Python ") != guest_python:
+            raise HarnessError(
+                f"guest Python version {guest_python!r} != host Python version "
+                f"{metadata['python']['host_version']!r}"
             )
         report["metadata"]["node"]["guest_version"] = guest_node
         report["metadata"]["python"]["guest_version"] = guest_python
@@ -738,7 +729,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         run_node_gate(
             binary,
             host_node,
-            args.expected_node_version,
+            guest_node,
             transcripts,
             args.startup_timeout,
             args.bench_timeout,

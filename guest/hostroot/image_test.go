@@ -25,7 +25,7 @@ func TestEmbeddedArchiveDigestAndELF(t *testing.T) {
 	if err := Extract(t.Context(), archive, root); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"usr/bin/node", "usr/bin/python3.12", "usr/bin/assistant-init", "lib/ld-musl-x86_64.so.1"} {
+	for _, name := range []string{"usr/bin/node", "usr/bin/python3", "usr/lib/assistant-sandbox/assistant-init", "usr/lib/x86_64-linux-gnu/libc.so.6"} {
 		file, err := elf.Open(filepath.Join(root, name))
 		if err != nil {
 			t.Fatal(err)
@@ -37,7 +37,7 @@ func TestEmbeddedArchiveDigestAndELF(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, name := range []string{"usr/bin/node", "usr/bin/python3.12"} {
+	for _, name := range []string{"usr/bin/node", "usr/bin/python3"} {
 		file, err := elf.Open(filepath.Join(root, name))
 		if err != nil {
 			t.Fatal(err)
@@ -47,7 +47,7 @@ func TestEmbeddedArchiveDigestAndELF(t *testing.T) {
 			_ = file.Close()
 			t.Fatal(err)
 		}
-		if interpreter != "/lib/ld-musl-x86_64.so.1" {
+		if interpreter != "/lib64/ld-linux-x86-64.so.2" {
 			t.Fatalf("%s interpreter=%q", name, interpreter)
 		}
 		needed, err := file.DynString(elf.DT_NEEDED)
@@ -99,7 +99,7 @@ func elfInterpreter(file *elf.File) (string, error) {
 }
 
 func rootfsLibraryExists(root, name string) bool {
-	for _, directory := range []string{"usr/lib", "lib", "usr/local/lib"} {
+	for _, directory := range []string{"usr/lib/x86_64-linux-gnu", "usr/lib", "lib", "usr/local/lib"} {
 		if _, err := os.Stat(filepath.Join(root, directory, name)); err == nil {
 			return true
 		}

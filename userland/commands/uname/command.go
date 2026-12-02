@@ -10,7 +10,7 @@ import (
 
 const (
 	system  = "Linux"
-	machine = "riscv64"
+	machine = "virtual"
 	release = "sandbox"
 	version = "assistant-sandbox"
 )

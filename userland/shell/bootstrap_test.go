@@ -6,7 +6,6 @@ import (
 	"io"
 
 	"github.com/Cosmic-Developers-Union/assistant-sandbox/platform/filesystem"
-	"github.com/Cosmic-Developers-Union/assistant-sandbox/platform/modules"
 	"github.com/Cosmic-Developers-Union/assistant-sandbox/vm"
 	"github.com/Cosmic-Developers-Union/assistant-sandbox/vm/capability"
 	"github.com/Cosmic-Developers-Union/assistant-sandbox/vm/clock"
@@ -36,7 +35,7 @@ func newKernel(dir string, environment []string, stdin io.Reader, stdout, stderr
 	if !info.IsDir() {
 		return nil, parent, fmt.Errorf("Bash 工作区不是目录")
 	}
-	kernel, err = vm.New(vm.Services{Set: capability.Set{FS: storage, FD: fd.New(), Identity: identity.SingleUser{}, Clock: &clock.Virtual{}, Entropy: &entropy.Counter{}, Bridge: modules.Modules{}}, Programs: registry}, 128)
+	kernel, err = vm.New(vm.Services{Set: capability.Set{FS: storage, FD: fd.New(), Identity: identity.SingleUser{}, Clock: &clock.Virtual{}, Entropy: &entropy.Counter{}}, Programs: registry}, 128)
 	if err != nil {
 		return nil, parent, err
 	}

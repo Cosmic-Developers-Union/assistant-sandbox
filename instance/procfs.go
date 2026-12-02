@@ -80,7 +80,7 @@ func (p kernelProcfs) SystemFiles(ctx context.Context) (map[string][]byte, error
 		memoryKB, freeMemoryKB, freeMemoryKB)
 	var cpu strings.Builder
 	for index := 0; index < p.machine.cpus; index++ {
-		fmt.Fprintf(&cpu, "processor\t: %d\nmodel name\t: Assistant Sandbox RV64GC\nisa\t\t: rv64imafdc\nmmu\t\t: none\n\n", index)
+		fmt.Fprintf(&cpu, "processor\t: %d\nmodel name\t: Assistant Sandbox Process Model\n\n", index)
 	}
 	mounts, _ := p.MountFiles()
 	monotonic, err := p.machine.clock.Monotonic(ctx)

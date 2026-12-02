@@ -208,8 +208,8 @@ func Build(ctx context.Context, opts Options) (*Root, error) {
 	}
 	manifest := image.Manifest{
 		Version:      image.ManifestVersion,
-		Architecture: image.ArchitectureRV64,
-		ABI:          image.ABILinuxRV64,
+		Architecture: image.ArchitectureInProcess,
+		ABI:          image.ABIGoModel,
 		Entry:        entry,
 		Files:        sortedFiles(files),
 	}

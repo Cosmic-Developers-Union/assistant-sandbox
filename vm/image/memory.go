@@ -60,7 +60,7 @@ func New(abi, entry string, files map[string][]byte) (*Memory, error) {
 	return &Memory{
 		man: Manifest{
 			Version: ManifestVersion, Digest: digest, ABI: abi, Entry: entry,
-			Architecture: ArchitectureRV64, Files: fileEntries(files, entry),
+			Architecture: ArchitectureInProcess, Files: fileEntries(files, entry),
 		},
 		files:   cloned,
 		digests: digests,

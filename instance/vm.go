@@ -11,7 +11,6 @@ import (
 	"maps"
 	"sync"
 
-	"github.com/Cosmic-Developers-Union/assistant-sandbox/executor/elf"
 	"github.com/Cosmic-Developers-Union/assistant-sandbox/filesystem/devfs"
 	"github.com/Cosmic-Developers-Union/assistant-sandbox/filesystem/memfs"
 	"github.com/Cosmic-Developers-Union/assistant-sandbox/filesystem/mountfs"
@@ -69,7 +68,7 @@ var (
 
 // Options 是 VM 的构造参数。
 type Options struct {
-	// Backend 选择执行后端；零值自动选择，显式 riscv64 保持兼容。
+	// Backend selects the host execution backend used by Open.
 	Backend Backend
 	// MaxProcesses 是进程表上限;非正时使用默认值。
 	MaxProcesses int
@@ -116,7 +115,7 @@ type Options struct {
 	// 覆盖内置实现。
 	Programs map[string]executable.Program
 
-	// Binaries 是客体二进制工厂;为空时使用 RV64 ELF 工厂。
+	// Binaries registers a caller-supplied binary factory for the in-process model.
 	Binaries executable.BinaryFactory
 
 	// Init 让发行版 init 成为客体 PID 1。指定后 VM 不再创建内置
@@ -379,10 +378,6 @@ func newVM(ctx context.Context, opts Options, root *memfs.FS, source clock.Sourc
 		}
 		registry = merged
 	}
-	binaries := opts.Binaries
-	if binaries == nil {
-		binaries = elf.Factory{AllowWX: opts.AllowGuestRWX}
-	}
 	kernel, err := vm.New(vm.Services{
 		Set: capability.Set{
 			FS:        mounts,
@@ -395,7 +390,7 @@ func newVM(ctx context.Context, opts Options, root *memfs.FS, source clock.Sourc
 			Egress:    opts.Egress,
 		},
 		Programs:      registry,
-		Binaries:      binaries,
+		Binaries:      opts.Binaries,
 		Meters:        meters,
 		CPUs:          opts.CPUs,
 		NetworkBudget: opts.NetworkBudget,

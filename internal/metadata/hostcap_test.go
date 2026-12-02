@@ -16,7 +16,6 @@ import (
 var hostImportAllowlist = map[string]map[string]bool{
 	"os": {
 		"cmd/assistant-sandbox/main.go":                    true,
-		"cmd/assistant-sandbox/native_linux_amd64.go":      true,
 		"cmd/assistant-sandbox/uml_linux_amd64.go":         true,
 		"cmd/assistant-sandbox/pty.go":                     true,
 		"cmd/assistant-sandbox/signals_unix.go":            true,
@@ -25,17 +24,14 @@ var hostImportAllowlist = map[string]map[string]bool{
 		"guest/hostroot/image.go":                          true,
 		"guest/hostroot/init/main.go":                      true,
 		"guest/hostroot/init/netproxy.go":                  true,
-		"internal/diff/diff.go":                            true,
 		"instance/native_probe_linux.go":                   true,
 		"instance/native_storage_linux_amd64.go":           true,
 		"instance/native_egress_linux_amd64.go":            true,
 		"instance/native_linux_amd64.go":                   true,
 		"instance/native_pty_linux_amd64.go":               true,
 		"platform/filesystem/filesystem_native.go":         true,
-		"platform/filesystem/filesystem_wasi.go":           true,
 		"platform/filesystem/modes_native.go":              true,
 		"platform/filesystem/qcow.go":                      true,
-		"platform/filesystem/timestamps_wasi.go":           true,
 		"testdata/extension.go":                            true,
 		"userland/toolcompat/goawk/interp/guest.go":        true,
 		"userland/toolcompat/goawk/interp/interp.go":       true,
@@ -49,7 +45,6 @@ var hostImportAllowlist = map[string]map[string]bool{
 	},
 	"os/exec": {
 		"cmd/assistant-sandbox/uml_linux_amd64.go":     true,
-		"internal/diff/diff.go":                        true,
 		"instance/native_probe_linux.go":               true,
 		"instance/native_storage_linux_amd64.go":       true,
 		"userland/toolcompat/goawk/interp/io.go":       true,
@@ -58,23 +53,19 @@ var hostImportAllowlist = map[string]map[string]bool{
 	"syscall": {
 		"internal/third_party/qcow2lib/errors.go":        true, // Constants only.
 		"cmd/assistant-sandbox/signals_unix.go":          true,
-		"cmd/assistant-sandbox/native_linux_amd64.go":    true,
 		"cmd/assistant-sandbox/uml_linux_amd64.go":       true,
 		"guest/hostroot/init/netproxy.go":                true,
 		"instance/native_linux_amd64.go":                 true,
 		"instance/native_storage_linux_amd64.go":         true,
 		"platform/filesystem/accesstime_linux.go":        true,
-		"platform/filesystem/accesstime_wasi.go":         true,
 		"platform/filesystem/fifo_linux.go":              true,
 		"platform/filesystem/space_linux.go":             true,
-		"platform/filesystem/timestamps_wasi.go":         true,
 		"userland/toolcompat/goawk/interp/iostream.go":   true,
 		"platform/filesystem/share_linux_amd64.go":       true,
 		"cmd/assistant-sandbox/uml_block_linux_amd64.go": true,
 	},
 	"crypto/rand": {
 		"platform/entropy/entropy_native.go": true,
-		"platform/entropy/entropy_wasi.go":   true,
 		"instance/native_pty_linux_amd64.go": true,
 	},
 	"unsafe": {
@@ -90,16 +81,13 @@ var hostImportAllowlist = map[string]map[string]bool{
 		"internal/third_party/qcow2lib/qcow2_utils.go":    true,
 		"internal/third_party/qcow2lib/types.go":          true,
 		"internal/third_party/qcow2lib/utils.go":          true,
-		"platform/modules/modules_wasi.go":                true,
 		"guest/hostroot/init/main.go":                     true,
 		"guest/hostroot/init/seccomp.go":                  true,
 		"instance/native_pty_linux_amd64.go":              true,
 		// 原生批量执行:只传递持锁页/译码切片地址,不是宿主资源入口。
-		"executor/cpu/riscv64/batch.go": true, "executor/cpu/riscv64/hot_cgo.go": true,
 		"vm/memory/table.go": true,
 	},
 	"net": {
-		"cmd/assistant-sandbox/apt.go":          true,
 		"platform/network/network.go":           true,
 		"instance/native_egress_linux_amd64.go": true,
 		"guest/hostroot/init/netproxy.go":       true,
@@ -109,7 +97,6 @@ var hostImportAllowlist = map[string]map[string]bool{
 
 var processLaunchAllowlist = map[string]bool{
 	"cmd/assistant-sandbox/uml_linux_amd64.go": true,
-	"internal/diff/diff.go":                    true,
 	"instance/native_probe_linux.go":           true,
 	"instance/native_linux_amd64.go":           true,
 	"instance/native_storage_linux_amd64.go":   true,

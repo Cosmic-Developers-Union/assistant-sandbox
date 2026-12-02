@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/http"
 	"os"
+	"path"
 	"strings"
 )
 
@@ -63,4 +64,11 @@ func serveUMLArchive(ctx context.Context, socket *os.File) {
 			return
 		}
 	}
+}
+
+func debianArchiveAllowed(request *http.Request) bool {
+	access := request.URL.Path
+	return (request.Method == http.MethodGet || request.Method == http.MethodHead) &&
+		(strings.HasPrefix(access, "/debian/") || strings.HasPrefix(access, "/debian-security/")) &&
+		path.Clean(access) == access && request.URL.RawQuery == "" && request.ContentLength == 0
 }
