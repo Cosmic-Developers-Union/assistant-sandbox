@@ -19,6 +19,9 @@ func runMCP(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 	engine := flags.String("engine", "auto", "Guest engine: auto, uml, or qemu")
 	memory := flags.String("memory", "4g", "Guest memory")
 	desktop := flags.Bool("desktop", false, "Enable the MCP desktop tool")
+	attach := attachFlags(flags)
+	shell := flags.Uint64("shell-id", 0, "Attach to an existing Bash on the selected Host sandbox")
+	egress, publish := networkFlags(flags)
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
 			return 0, nil
@@ -30,6 +33,23 @@ func runMCP(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 	}
 	if *readOnly && *dir == "" {
 		return 2, errors.New("--read-only requires --dir")
+	}
+	if *attach.address != "" || *attach.id != "" {
+		if flags.Changed("engine") || flags.Changed("memory") || flags.Changed("dir") ||
+			flags.Changed("disk") || flags.Changed("allow-egress") || flags.Changed("publish") || *readOnly {
+			return 2, errors.New("configure workspace, disks, memory and network when creating the sandbox")
+		}
+		guest, err := attach.connect(ctx)
+		if err != nil {
+			return 1, err
+		}
+		if err := sandboxmcp.ServeHost(ctx, *guest, *shell, *desktop, version, stdin, stdout); err != nil {
+			return 1, err
+		}
+		return 0, nil
+	}
+	if *shell != 0 {
+		return 2, errors.New("--shell-id requires --host and --sandbox")
 	}
 	bytes, err := parseMemory(*memory)
 	if err != nil {
@@ -46,6 +66,7 @@ func runMCP(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 	if err := sandboxmcp.Serve(ctx, runtime, sandbox.Options{
 		Directory: *dir, ReadOnly: *readOnly, System: system, Mounts: sdkMounts(volumes),
 		Engine: *engine, MemoryMiB: bytes >> 20,
+		AllowEgress: *egress, Publish: *publish,
 	}, *desktop, version, stdin, stdout, stderr); err != nil {
 		return 1, err
 	}

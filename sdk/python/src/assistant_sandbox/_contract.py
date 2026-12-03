@@ -22,12 +22,14 @@ class Mount:
 
 @dataclass
 class Options:
+    allow_egress: list[str] = field(default_factory=list)
     debug: bool = False
     directory: str | None = None
     engine: str | None = None
     memory_mib: int | None = None
     mode: Mode | None = None
     mounts: list[Mount] = field(default_factory=list)
+    publish: list[str] = field(default_factory=list)
     read_only: bool = False
     script: str | None = None
     shell: Shell | None = None

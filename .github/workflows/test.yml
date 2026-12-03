@@ -57,6 +57,10 @@ jobs:
           ./dist/assistant-nano -c 'echo value > sample; cat sample | grep value' | grep -x value
       - name: Verify the local Host protocol
         run: python3 testdata/release/host-check.py ./assistant-sandbox
+      - name: Verify workspace, attachment, network and startup budgets
+        run: |
+          python3 testdata/release/platform-check.py ./assistant-sandbox uml --browser
+          python3 testdata/release/platform-check.py ./assistant-sandbox qemu --browser
       - name: Check release downloads
         run: |
           GOOS=darwin GOARCH=arm64 sh testdata/release/build-release.sh "${RUNNER_TEMP}/dist" ci
@@ -92,6 +96,10 @@ jobs:
     timeout-minutes: 20
     needs: windows-build
     steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
       - uses: actions/download-artifact@v4
         with:
           name: assistant-sandbox-windows-amd64
@@ -104,6 +112,7 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $out -ne 'sdk-ok') { throw "SDK lifecycle failed" }
           $out = & $cli nano -c 'echo nano-ok > test; cat test'
           if ($LASTEXITCODE -ne 0 -or $out -ne 'nano-ok') { throw "Nano failed" }
+          ./testdata/release/windows-standard-user.ps1 $cli
 
   source-portability:
     runs-on: ubuntu-latest

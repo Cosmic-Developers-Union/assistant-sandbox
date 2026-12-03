@@ -25,15 +25,17 @@ type Mount struct {
 }
 
 type Options struct {
-	Debug     bool    `json:"debug,omitempty"`
-	Directory string  `json:"directory,omitempty"`
-	Engine    string  `json:"engine,omitempty"`
-	MemoryMiB uint64  `json:"memory_mib,omitempty"`
-	Mode      Mode    `json:"mode,omitempty"`
-	Mounts    []Mount `json:"mounts,omitempty"`
-	ReadOnly  bool    `json:"read_only,omitempty"`
-	Script    string  `json:"script,omitempty"`
-	Shell     string  `json:"shell,omitempty"`
-	System    string  `json:"system,omitempty"`
-	Term      string  `json:"term,omitempty"`
+	AllowEgress []string `json:"allow_egress,omitempty"`
+	Debug       bool     `json:"debug,omitempty"`
+	Directory   string   `json:"directory,omitempty"`
+	Engine      string   `json:"engine,omitempty"`
+	MemoryMiB   uint64   `json:"memory_mib,omitempty"`
+	Mode        Mode     `json:"mode,omitempty"`
+	Mounts      []Mount  `json:"mounts,omitempty"`
+	Publish     []string `json:"publish,omitempty"`
+	ReadOnly    bool     `json:"read_only,omitempty"`
+	Script      string   `json:"script,omitempty"`
+	Shell       string   `json:"shell,omitempty"`
+	System      string   `json:"system,omitempty"`
+	Term        string   `json:"term,omitempty"`
 }

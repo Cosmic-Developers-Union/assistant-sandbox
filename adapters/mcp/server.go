@@ -3,6 +3,7 @@ package sandboxmcp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"strings"
@@ -25,6 +26,10 @@ type session struct {
 	cancelGuest context.CancelFunc
 	shellMu     sync.Mutex
 	shell       *sandbox.ShellSession
+	host        *sandbox.HostSandbox
+	hostShell   uint64
+	ownShell    bool
+	hostDesktop bool
 }
 
 // Serve gives one MCP connection a sandbox that is started on its first tool call.
@@ -38,12 +43,31 @@ func Serve(ctx context.Context, runtime sandbox.Runtime, options sandbox.Options
 			s.cancelGuest()
 		}
 	}()
+	return s.serve(version, input, output)
+}
+
+// ServeHost attaches MCP tools to an existing sandbox without owning its lifecycle.
+func ServeHost(ctx context.Context, guest sandbox.HostSandbox, shell uint64, desktop bool, version string,
+	input io.Reader, output io.Writer,
+) (err error) {
+	s := &session{ctx: ctx, host: &guest, hostShell: shell, desktop: desktop}
+	defer func() {
+		if s.ownShell {
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			err = errors.Join(err, guest.CloseShell(cleanup, s.hostShell))
+		}
+	}()
+	return s.serve(version, input, output)
+}
+
+func (s *session) serve(version string, input io.Reader, output io.Writer) error {
 	server := mcp.NewServer(&mcp.Implementation{Name: "assistant-sandbox", Version: version}, nil)
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "shell_run",
 		Description: "Run Bash in the sandbox. Calls share a working directory, variables, and functions until Bash exits.",
 	}, s.runShell)
-	if desktop {
+	if s.desktop {
 		mcp.AddTool(server, &mcp.Tool{
 			Name:        "desktop_frame",
 			Description: "Apply input actions to the same sandbox desktop and return a PNG screenshot. Omit actions for a screenshot.",
@@ -53,8 +77,8 @@ func Serve(ctx context.Context, runtime sandbox.Runtime, options sandbox.Options
 	if !ok {
 		reader = io.NopCloser(input)
 	}
-	err = server.Run(ctx, &mcp.IOTransport{Reader: reader, Writer: outputStream{output}, MaxLineLength: 512 << 10})
-	if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+	err := server.Run(s.ctx, &mcp.IOTransport{Reader: reader, Writer: outputStream{output}, MaxLineLength: 512 << 10})
+	if s.ctx.Err() != nil && errors.Is(err, s.ctx.Err()) {
 		return nil
 	}
 	return err
@@ -119,6 +143,10 @@ func (s *session) runShell(ctx context.Context, _ *mcp.CallToolRequest, input sh
 	}
 	s.shellMu.Lock()
 	defer s.shellMu.Unlock()
+	if s.host != nil {
+		result, err := s.runAttached(ctx, input)
+		return nil, result, err
+	}
 	guest, err := s.sandbox(ctx)
 	if err != nil {
 		return nil, shellOutput{}, err
@@ -140,11 +168,66 @@ func (s *session) runShell(ctx context.Context, _ *mcp.CallToolRequest, input sh
 	shell := s.shell
 	stop := context.AfterFunc(ctx, func() { _ = shell.Interrupt(run.ID) })
 	defer stop()
+	result, err := collectShell(func() (sandbox.Event, error) { return run.Next(s.ctx) })
+	if result.ShellClosed {
+		err = errors.Join(err, shell.Close(s.ctx))
+		s.shell = nil
+	}
+	return nil, result, errors.Join(err, ctx.Err())
+}
+
+func (s *session) runAttached(ctx context.Context, input shellInput) (shellOutput, error) {
+	if s.desktop && !s.hostDesktop {
+		if _, err := s.host.DesktopURL(ctx); err != nil {
+			return shellOutput{}, err
+		}
+		s.hostDesktop = true
+	}
+	if s.hostShell == 0 {
+		shell, err := s.host.OpenShell(ctx)
+		if err != nil {
+			return shellOutput{}, err
+		}
+		s.hostShell, s.ownShell = shell, true
+	}
+	run, err := s.host.Run(ctx, s.hostShell, input.Script,
+		sandbox.ExecOptions{Timeout: time.Duration(input.TimeoutMS) * time.Millisecond})
+	if err != nil {
+		return shellOutput{}, err
+	}
+	stop := context.AfterFunc(ctx, func() {
+		cancelCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer cancel()
+		_ = s.host.Cancel(cancelCtx, run)
+	})
+	defer stop()
+	body, err := s.host.Events(s.ctx, run, 0)
+	if err != nil {
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+		defer cancel()
+		_ = s.host.Cancel(cleanup, run)
+		return shellOutput{}, err
+	}
+	defer func() { _ = body.Close() }()
+	decoder := json.NewDecoder(body)
+	result, err := collectShell(func() (sandbox.Event, error) {
+		var event sandbox.HostEvent
+		err := decoder.Decode(&event)
+		return event.Event, err
+	})
+	if result.ShellClosed && s.ownShell {
+		err = errors.Join(err, s.host.CloseShell(s.ctx, s.hostShell))
+		s.hostShell, s.ownShell = 0, false
+	}
+	return result, errors.Join(err, ctx.Err())
+}
+
+func collectShell(next func() (sandbox.Event, error)) (shellOutput, error) {
 	var stdout, stderr strings.Builder
 	for {
-		event, err := run.Next(s.ctx)
+		event, err := next()
 		if err != nil {
-			return nil, shellOutput{}, err
+			return shellOutput{}, err
 		}
 		if event.Type == "finished" {
 			result := shellOutput{
@@ -154,14 +237,7 @@ func (s *session) runShell(ctx context.Context, _ *mcp.CallToolRequest, input sh
 			if event.Outcome.Type == "exited" {
 				result.ExitCode = &event.Outcome.Code
 			}
-			if event.ShellClosed {
-				closeErr := shell.Close(s.ctx)
-				s.shell = nil
-				if closeErr != nil {
-					return nil, result, closeErr
-				}
-			}
-			return nil, result, ctx.Err()
+			return result, nil
 		}
 		if event.Stream == "stderr" {
 			stderr.Write(event.Data)
@@ -180,20 +256,27 @@ func (s *session) desktopFrame(ctx context.Context, _ *mcp.CallToolRequest, inpu
 	defer cancel()
 	stop := context.AfterFunc(s.ctx, cancel)
 	defer stop()
-	guest, err := s.sandbox(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	display, err := guest.Desktop(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer display.Close()
-	png, err := display.Frame(ctx, input.Actions...)
+	png, err := s.frame(ctx, input.Actions)
 	if err != nil {
 		return nil, nil, err
 	}
 	return &mcp.CallToolResult{
 		Content: []mcp.Content{&mcp.ImageContent{Data: png, MIMEType: "image/png"}},
 	}, nil, nil
+}
+
+func (s *session) frame(ctx context.Context, actions []sandbox.DesktopAction) ([]byte, error) {
+	if s.host != nil {
+		return s.host.DesktopFrame(ctx, actions...)
+	}
+	guest, err := s.sandbox(ctx)
+	if err != nil {
+		return nil, err
+	}
+	display, err := guest.Desktop(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer display.Close()
+	return display.Frame(ctx, actions...)
 }

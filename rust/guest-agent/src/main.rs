@@ -21,8 +21,31 @@ fn main() -> io::Result<()> {
     match std::env::args().nth(1).as_deref() {
         Some("--input") => receive_input(),
         Some("--apt") => apt::serve(),
+        Some("--network") => network::serve(std::env::args().nth(2).as_deref()),
+        Some("--share") => share_channel(std::env::args().nth(2).as_deref()),
         _ => serve_exec(),
     }
+}
+
+fn share_channel(token: Option<&str>) -> io::Result<()> {
+    use std::{fs::OpenOptions, os::unix::net::UnixListener};
+    let mut channel = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("/dev/assistant-share")?;
+    if let Some(token) = token {
+        channel.write_all(token.as_bytes())?;
+    }
+    let mut output = channel.try_clone()?;
+    let listener = UnixListener::bind("/run/assistant-sandbox/workspace.9p")?;
+    let (mut client, _) = listener.accept()?;
+    let mut remote = client.try_clone()?;
+    thread::spawn(move || {
+        let _ = io::copy(&mut channel, &mut remote);
+        let _ = remote.shutdown(Shutdown::Write);
+    });
+    io::copy(&mut client, &mut output)?;
+    Ok(())
 }
 
 fn receive_input() -> io::Result<()> {
@@ -524,4 +547,5 @@ impl Pipe {
 }
 mod apt;
 mod desktop;
+mod network;
 mod shell;

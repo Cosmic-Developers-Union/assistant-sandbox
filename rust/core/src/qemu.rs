@@ -10,20 +10,22 @@ use std::{
 
 use assistant_sandbox_protocol::{Launch, Mode};
 
-use crate::{archive, assets::Assets, boot, collect_log, copy_output, invalid, stopped};
+use crate::{
+    archive, assets::Assets, boot, collect_log, copy_output, invalid, network::Network, share,
+    stopped,
+};
 
 const BOOT_TIMEOUT: Duration = Duration::from_secs(45);
 
 pub fn run(assets: &Assets, launch: &Launch, memory: u32, scratch: &Path) -> io::Result<i32> {
-    if launch.directory.is_some() {
-        return Err(invalid(
-            "host directory sharing is not available on the QEMU backend",
-        ));
-    }
+    let workspace = launch.directory.as_deref().map(share::open).transpose()?;
+    let network = Network::open(launch)?;
     let work = tempfile::Builder::new()
         .prefix("assistant-qemu-")
         .tempdir_in(scratch)?;
     let path = work.path();
+    let share_token = workspace.as_ref().map(|_| token()).transpose()?;
+    let network_token = network.as_ref().map(|_| token()).transpose()?;
     let program = executable(assets, path)?;
     fs::write(
         path.join("bzImage"),
@@ -52,7 +54,10 @@ pub fn run(assets: &Assets, launch: &Launch, memory: u32, scratch: &Path) -> io:
         .collect::<Vec<_>>();
     boot::write(
         assets,
-        boot::Machine::Qemu,
+        boot::Machine::Qemu {
+            share_token: share_token.as_deref(),
+            network_token: network_token.as_deref(),
+        },
         path,
         launch,
         "auto",
@@ -102,6 +107,14 @@ pub fn run(assets: &Assets, launch: &Launch, memory: u32, scratch: &Path) -> io:
     let stderr = Channel::add(&mut command, "error", false)?;
     let control = Channel::add(&mut command, "control", false)?;
     let archive = Channel::add(&mut command, "archive", false)?;
+    let share = share_token
+        .as_ref()
+        .map(|_| Channel::add(&mut command, "share", false))
+        .transpose()?;
+    let network_channel = network_token
+        .as_ref()
+        .map(|_| Channel::add(&mut command, "network", false))
+        .transpose()?;
     let input = match launch.mode {
         Mode::Terminal | Mode::Command => None,
         _ => Some(Channel::add(&mut command, "input", false)?),
@@ -121,6 +134,23 @@ pub fn run(assets: &Assets, launch: &Launch, memory: u32, scratch: &Path) -> io:
         let stderr = stderr.connect(&mut child.0, until)?;
         let mut control = BufReader::new(control.connect(&mut child.0, until)?);
         let apt = archive.connect(&mut child.0, until)?;
+        if let (Some(share), Some(workspace), Some(secret)) = (share, workspace, share_token) {
+            let socket = share.connect(&mut child.0, until)?;
+            let read_only = launch.read_only;
+            thread::spawn(move || {
+                share::serve(authenticate(socket, &secret)?, workspace, read_only)
+            });
+        }
+        if let (Some(network), Some(channel), Some(secret)) =
+            (network, network_channel, network_token)
+        {
+            let socket = channel.connect(&mut child.0, until)?;
+            thread::spawn(move || {
+                let socket = authenticate(socket, &secret)?;
+                let output = socket.try_clone()?;
+                network.serve(socket, output)
+            });
+        }
         let input = if terminal {
             Some(stdout.try_clone()?)
         } else {
@@ -130,7 +160,7 @@ pub fn run(assets: &Assets, launch: &Launch, memory: u32, scratch: &Path) -> io:
         };
         thread::spawn(|| archive::serve(apt));
         let output = thread::spawn(|| copy_output(stdout, io::stdout().lock()));
-        let diagnostics = thread::spawn(|| copy_output(stderr, io::stderr().lock()));
+        let diagnostics = thread::spawn(|| copy_output(stderr, io::stderr()));
 
         control
             .get_ref()
@@ -189,6 +219,32 @@ pub fn run(assets: &Assets, launch: &Launch, memory: u32, scratch: &Path) -> io:
         }
     }
     result
+}
+
+fn token() -> io::Result<String> {
+    use std::fmt::Write as _;
+    let mut bytes = [0; 32];
+    getrandom::fill(&mut bytes).map_err(io::Error::other)?;
+    let mut secret = String::with_capacity(64);
+    for byte in bytes {
+        write!(secret, "{byte:02x}").unwrap();
+    }
+    Ok(secret)
+}
+
+fn authenticate(mut socket: TcpStream, secret: &str) -> io::Result<TcpStream> {
+    socket.set_read_timeout(Some(BOOT_TIMEOUT))?;
+    let mut received = [0; 64];
+    socket.read_exact(&mut received)?;
+    let difference = received
+        .iter()
+        .zip(secret.bytes())
+        .fold(0, |difference, (a, b)| difference | (a ^ b));
+    if difference != 0 {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    socket.set_read_timeout(None)?;
+    Ok(socket)
 }
 
 // A zero-sized frame carries EOF across a virtio port without disconnecting it.

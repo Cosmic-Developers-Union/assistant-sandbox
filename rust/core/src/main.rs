@@ -5,9 +5,11 @@ mod block;
 mod boot;
 #[cfg(target_os = "linux")]
 mod migration;
+mod network;
 mod qemu;
-#[cfg(target_os = "linux")]
+#[cfg_attr(windows, path = "share_windows.rs")]
 mod share;
+mod share_wire;
 #[cfg(target_os = "linux")]
 mod uml;
 

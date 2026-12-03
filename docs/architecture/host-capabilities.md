@@ -25,6 +25,9 @@
 | CLI 终端 | `cmd/assistant-sandbox/main.go`、`pty.go`、`signals_*.go` | 将宿主 stdin/stdout 传给 Go SDK，并在交互会话期间切换宿主终端到 raw 模式 |
 | 桌面预览 | `cmd/assistant-sandbox/desktop.go`、`internal/vncbridge` | 宿主在随机回环端口提供桌面界面。带随机令牌的 WebSocket 转发客体私有 Unix socket 上的 RFB 数据 |
 | Host API | `cmd/assistant-sandbox/serve.go`、`host` | 回环 HTTP 入口要求 bearer token。宿主管理 sandbox、会话和命令结果 |
+| Host API 连接 | `cmd/assistant-sandbox/connect.go`、`sdk/go/host.go` | CLI 从显式环境变量读取令牌。客户端只连接本机回环 Host，SDK 以沙箱 ID 定位资源 |
+| 开发网络 | `rust/core/src/network.rs`、`rust/guest-agent/src/network.rs` | 出口验证指定域名、端口和解析地址。预览端口只监听宿主回环，并连接同一客体的回环地址 |
+| QEMU 工作区 | `rust/core/src/share_windows.rs`、`rust/core/src/share.rs` | 工作区授权限定到目录句柄。QEMU 通道在通过客体引导生成的令牌验证后转发 9P |
 | x86-64 用户态内核 | `rust/core` | 在私有临时目录启动随构建分发的 UML 内核，以独立控制台和控制套接字桥接输入和输出。内核配置关闭宿主文件系统及联网驱动 |
 | 并发命令与 SDK | `sdk/go`、`sdk/python`、`sdk/typescript`、`rust/guest-agent` | 客户端从调用方提供的核心包启动 Rust 运行时。客体代理管理 Bash、进程组和逐条输出 |
 | x86-64 QEMU TCG | `rust/core/src/qemu.rs` | 以当前用户启动 QEMU，关闭客体网卡，使用回环字符通道传递客体输入、输出和受限 APT 请求。Windows 用 Job Object 管理子进程生命周期 |

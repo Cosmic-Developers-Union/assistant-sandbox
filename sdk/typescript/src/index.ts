@@ -7,6 +7,7 @@ import { type Readable, type Writable } from "node:stream";
 import { MAX_FRAME, MAX_OUTPUT, MAX_RUNNING, MAX_SCRIPT, PROTOCOL_VERSION, type Options } from "./contract.ts";
 
 export type { Mount, Options } from "./contract.ts";
+export { Host, HostSandbox, type HostEvent, type HostInfo } from "./host.ts";
 export interface ExecOptions {
   timeout_ms?: number;
   output_limit?: number;

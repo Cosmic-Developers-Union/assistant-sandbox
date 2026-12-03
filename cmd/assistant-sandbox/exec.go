@@ -43,6 +43,7 @@ func runSDKCLI(ctx context.Context, args []string, stdout, stderr io.Writer) (in
 	disks := flags.StringArray("disk", nil, "QCOW2 system disk or /guest/mount=IMAGE")
 	memory := flags.String("memory", "4g", "guest memory")
 	timeout := flags.Int64("timeout-ms", 0, "per-command timeout in milliseconds")
+	egress, publish := networkFlags(flags)
 	help := flags.BoolP("help", "h", false, "show options")
 	if err := flags.Parse(args); err != nil {
 		return 1, err
@@ -73,7 +74,8 @@ func runSDKCLI(ctx context.Context, args []string, stdout, stderr io.Writer) (in
 	var output sync.Mutex
 	session, err := r.Create(ctx, sandbox.Options{Engine: *engine,
 		Directory: *dir, ReadOnly: *readOnly, System: system, Mounts: sdkMounts(mounts),
-		MemoryMiB: bytes >> 20,
+		MemoryMiB:   bytes >> 20,
+		AllowEgress: *egress, Publish: *publish,
 	}, lockedWriter{mu: &output, writer: stderr})
 	if err != nil {
 		return 1, err

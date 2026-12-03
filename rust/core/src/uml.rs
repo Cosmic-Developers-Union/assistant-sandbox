@@ -1,10 +1,10 @@
 use std::{
-    fs::{File, OpenOptions},
+    fs::File,
     io::{self, BufRead, BufReader, Read, Write},
     net::Shutdown,
     os::{
         fd::{AsRawFd, FromRawFd, RawFd},
-        unix::{fs::OpenOptionsExt, net::UnixStream, process::CommandExt},
+        unix::{net::UnixStream, process::CommandExt},
     },
     path::Path,
     process::{Child, Command, Stdio},
@@ -24,6 +24,7 @@ use crate::{
 };
 
 pub fn run(assets: &Assets, launch: &Launch, memory: u32, scratch: &Path) -> io::Result<i32> {
+    let network = crate::network::Network::open(launch)?;
     let root = Disk::root(assets.root()?)?;
     let template = assets.unpack("system", 32 << 20)?;
     let (state, migration) = match &launch.system {
@@ -101,11 +102,16 @@ pub fn run(assets: &Assets, launch: &Launch, memory: u32, scratch: &Path) -> io:
         block.push((host, disk));
     }
     let archive = channel(&mut kernel, &mut passed, "assistant_archive")?;
+    let network = network
+        .map(|network| {
+            Ok::<_, io::Error>((
+                network,
+                channel(&mut kernel, &mut passed, "assistant_network")?,
+            ))
+        })
+        .transpose()?;
     let workspace = if let Some(path) = &launch.directory {
-        let directory = OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_DIRECTORY | libc::O_PATH)
-            .open(path)?;
+        let directory = share::open(path)?;
         Some((
             channel(&mut kernel, &mut passed, "assistant_share")?,
             directory,
@@ -127,6 +133,10 @@ pub fn run(assets: &Assets, launch: &Launch, memory: u32, scratch: &Path) -> io:
         .map(|(host, disk)| thread::spawn(move || block::serve(host, disk)))
         .collect::<Vec<_>>();
     thread::spawn(move || archive::serve(archive));
+    if let Some((network, socket)) = network {
+        let output = socket.try_clone()?;
+        thread::spawn(move || network.serve(socket, output));
+    }
     if let Some((workspace, directory)) = workspace {
         let read_only = launch.read_only;
         thread::spawn(move || share::serve(workspace, directory, read_only));
@@ -138,7 +148,7 @@ pub fn run(assets: &Assets, launch: &Launch, memory: u32, scratch: &Path) -> io:
         });
     }
     let output = thread::spawn(move || copy_output(stdout, io::stdout().lock()));
-    let diagnostics = thread::spawn(move || copy_output(stderr, io::stderr().lock()));
+    let diagnostics = thread::spawn(move || copy_output(stderr, io::stderr()));
     if let Err(error) = ready(&mut boot, migration) {
         child.kill();
         let log = kernel_log.join().unwrap_or_default();

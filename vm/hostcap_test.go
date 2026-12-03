@@ -81,6 +81,7 @@ func TestVMProductionCodeHasNoAmbientHostImports(t *testing.T) {
 		"sdk/go/runtime.go": {"os": true, "os/exec": true, "path/filepath": true, "syscall": true, "time": true},
 		"sdk/go/session.go": {"time": true},
 		"sdk/go/desktop.go": {"time": true},
+		"sdk/go/host.go":    {"time": true},
 
 		// Browser and API connections are host management resources.
 		"host/host.go":           {"crypto/rand": true, "time": true},

@@ -3,6 +3,8 @@ use std::io::{self, BufRead, Read, Write};
 use schemars::{JsonSchema, schema_for};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
+pub mod relay;
+
 pub const VERSION: u32 = 2;
 pub const MAX_FRAME_BYTES: usize = 8 << 20;
 pub const MAX_SCRIPT_BYTES: usize = 64 << 10;
@@ -35,6 +37,8 @@ pub struct Launch {
     pub shell: Shell,
     pub term: String,
     pub debug: bool,
+    pub allow_egress: Vec<String>,
+    pub publish: Vec<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema)]

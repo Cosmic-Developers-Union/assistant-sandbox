@@ -15,12 +15,14 @@ export interface Mount {
 }
 
 export interface Options {
+  allow_egress?: string[];
   debug?: boolean;
   directory?: string;
   engine?: string;
   memory_mib?: number;
   mode?: Mode;
   mounts?: Mount[];
+  publish?: string[];
   read_only?: boolean;
   script?: string;
   shell?: Shell;

@@ -12,11 +12,14 @@ use crate::assets::Assets;
 pub const WORKSPACE: &str = "/root/workspace";
 const SHELL_PROMPT: &str = "sandbox:${PWD}\\$ ";
 
-#[derive(Clone, Copy, PartialEq)]
-pub enum Machine {
+#[derive(Clone, Copy)]
+pub enum Machine<'a> {
     #[cfg(target_os = "linux")]
     Uml,
-    Qemu,
+    Qemu {
+        share_token: Option<&'a str>,
+        network_token: Option<&'a str>,
+    },
 }
 
 #[cfg(target_os = "linux")]
@@ -53,7 +56,7 @@ pub fn write_kernel(assets: &Assets, work: &Path) -> io::Result<()> {
 
 pub fn write(
     assets: &Assets,
-    machine: Machine,
+    machine: Machine<'_>,
     work: &Path,
     launch: &Launch,
     filesystem: &str,
@@ -102,7 +105,7 @@ pub fn write(
     let drive = match machine {
         #[cfg(target_os = "linux")]
         Machine::Uml => "ubd",
-        Machine::Qemu => {
+        Machine::Qemu { .. } => {
             init.push_str("/bin/busybox mount -t devtmpfs devtmpfs /dev\n");
             "vd"
         }
@@ -141,7 +144,12 @@ pub fn write(
     image.writer.flush()
 }
 
-fn session(machine: Machine, launch: &Launch, mounts: &[(&str, &str)], migration: bool) -> String {
+fn session(
+    machine: Machine<'_>,
+    launch: &Launch,
+    mounts: &[(&str, &str)],
+    migration: bool,
+) -> String {
     let shell = match launch.shell {
         Shell::Bash => "/bin/bash",
         Shell::Sh => "/bin/sh",
@@ -162,7 +170,7 @@ fn session(machine: Machine, launch: &Launch, mounts: &[(&str, &str)], migration
             script.push_str(include_str!("session-uml.sh"));
             ("ubd", "/dev/tty1")
         }
-        Machine::Qemu => {
+        Machine::Qemu { .. } => {
             script.push_str(include_str!("session-qemu.sh"));
             ("vd", "/dev/ttyS0")
         }
@@ -171,7 +179,15 @@ fn session(machine: Machine, launch: &Launch, mounts: &[(&str, &str)], migration
     writeln!(script, "export SHELL={} TERM={}", quote(shell), quote(term)).unwrap();
     if launch.directory.is_some() {
         let ro = if launch.read_only { ",ro" } else { "" };
-        writeln!(script, "exec 7<>/dev/assistant-share\nbb mount -t 9p -o trans=fd,rfdno=7,wfdno=7,version=9p2000.L,access=any,cache=none,msize=16384,nodev,nosuid{ro} workspace {WORKSPACE}\nexec 7>&-").unwrap();
+        if let Machine::Qemu {
+            share_token: Some(token),
+            ..
+        } = machine
+        {
+            writeln!(script, "/run/assistant-sandbox/agent --share {token} &\nwhile [ ! -S /run/assistant-sandbox/workspace.9p ]; do kill -0 \"$!\" || exit 125; bb sleep 0.02; done\nbb mount -t 9p -o trans=unix,version=9p2000.L,access=any,cache=none,msize=16384,nodev,nosuid{ro} /run/assistant-sandbox/workspace.9p {WORKSPACE}").unwrap();
+        } else {
+            writeln!(script, "exec 7<>/dev/assistant-share\nbb mount -t 9p -o trans=fd,rfdno=7,wfdno=7,version=9p2000.L,access=any,cache=none,msize=16384,nodev,nosuid{ro} workspace {WORKSPACE}\nexec 7>&-").unwrap();
+        }
     } else if !mounts.iter().any(|(target, _)| *target == WORKSPACE) {
         writeln!(
             script,
@@ -198,20 +214,36 @@ fn session(machine: Machine, launch: &Launch, mounts: &[(&str, &str)], migration
     }
     script.push_str("bb mkdir -p \"$XDG_CONFIG_HOME\" \"$XDG_DATA_HOME\" \"$XDG_STATE_HOME/bash\" \"$XDG_CACHE_HOME\"\n");
     script.push_str("bb ip link set lo up\n/run/assistant-sandbox/agent --apt &\nwhile [ ! -f /run/assistant-sandbox/apt-ready ]; do kill -0 \"$!\" || exit 125; bb sleep 0.02; done\nexport http_proxy=http://127.0.0.1:18443\n");
+    script.push_str("export no_proxy=127.0.0.1,localhost,::1 NO_PROXY=127.0.0.1,localhost,::1\n");
+    if !launch.allow_egress.is_empty() {
+        script.push_str("export ASSISTANT_SANDBOX_HTTPS=1 https_proxy=http://127.0.0.1:18444 HTTPS_PROXY=http://127.0.0.1:18444\n");
+    }
+    if !launch.allow_egress.is_empty() || !launch.publish.is_empty() {
+        let token = match machine {
+            Machine::Qemu {
+                network_token: Some(token),
+                ..
+            } => token,
+            _ => "",
+        };
+        writeln!(script, "/run/assistant-sandbox/agent --network {token} &").unwrap();
+        script.push_str("while [ ! -f /run/assistant-sandbox/network-ready ]; do kill -0 \"$!\" || exit 125; bb sleep 0.02; done\n");
+    }
     if launch.mode != Mode::Terminal {
         script.push_str("export DEBIAN_FRONTEND=noninteractive\n");
         #[cfg(target_os = "linux")]
-        if machine == Machine::Uml {
+        if matches!(machine, Machine::Uml) {
             script.push_str("bb stty -F /dev/tty1 -opost\nbb stty -F /dev/tty2 -opost\n");
         }
     }
-    let input =
-        if machine == Machine::Qemu && !matches!(launch.mode, Mode::Terminal | Mode::Command) {
-            script.push_str("exec 6</dev/assistant-input\n");
-            "/run/assistant-sandbox/agent --input <&6 | "
-        } else {
-            ""
-        };
+    let input = if matches!(machine, Machine::Qemu { .. })
+        && !matches!(launch.mode, Mode::Terminal | Mode::Command)
+    {
+        script.push_str("exec 6</dev/assistant-input\n");
+        "/run/assistant-sandbox/agent --input <&6 | "
+    } else {
+        ""
+    };
     let source = if input.is_empty() {
         " </dev/assistant-input"
     } else {
@@ -240,7 +272,7 @@ fn session(machine: Machine, launch: &Launch, mounts: &[(&str, &str)], migration
     match machine {
         #[cfg(target_os = "linux")]
         Machine::Uml => script.push_str("printf '%s\\n' \"$code\" >/proc/exitcode\n"),
-        Machine::Qemu => script.push_str("printf 'EXIT %s\\n' \"$code\" >\"$control\"\n"),
+        Machine::Qemu { .. } => script.push_str("printf 'EXIT %s\\n' \"$code\" >\"$control\"\n"),
     }
     script.push_str("bb poweroff -f\n");
     script

@@ -19,6 +19,7 @@ var hostImportAllowlist = map[string]map[string]bool{
 		"cmd/assistant-sandbox/exec.go":              true,
 		"sdk/go/runtime.go":                          true,
 		"cmd/assistant-sandbox/main.go":              true,
+		"cmd/assistant-sandbox/connect.go":           true,
 		"cmd/assistant-sandbox/pty.go":               true,
 		"cmd/assistant-sandbox/signals_unix.go":      true,
 		"cmd/assistant-sandbox/signals_windows.go":   true,

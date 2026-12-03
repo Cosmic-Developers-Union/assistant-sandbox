@@ -7,8 +7,46 @@ permissions:
 concurrency:
   group: release-${{ github.ref }}
 jobs:
+  windows-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: ./.github/actions/guest-images
+      - run: |
+          rustup target add x86_64-pc-windows-msvc
+          cargo install --locked cargo-xwin
+          make windows VERSION="${GITHUB_REF_NAME}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows-amd64
+          path: dist/assistant-sandbox-windows-amd64.exe
+          compression-level: 0
+
+  windows-verify:
+    runs-on: windows-latest
+    needs: windows-build
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-windows-amd64
+      - shell: pwsh
+        run: |
+          $version = & .\assistant-sandbox-windows-amd64.exe --version
+          if ($LASTEXITCODE -ne 0 -or $version -ne "assistant-sandbox $env:GITHUB_REF_NAME") { throw "Incorrect Windows release version" }
+          ./testdata/release/windows-standard-user.ps1 .\assistant-sandbox-windows-amd64.exe
+
   release:
     runs-on: ubuntu-latest
+    needs: windows-verify
     timeout-minutes: 105
     env:
       GOFLAGS: -p=2
@@ -54,6 +92,17 @@ jobs:
       - name: Build release CLIs and SBOM
         shell: bash
         run: sh testdata/release/build-release.sh dist "${GITHUB_REF_NAME}"
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-windows-amd64
+          path: dist
+      - name: Include the verified Windows executable
+        run: |
+          go version -m dist/assistant-sandbox-windows-amd64.exe >> dist/SBOM.txt
+          cargo tree --locked --workspace --manifest-path rust/Cargo.toml --target x86_64-pc-windows-msvc --edges normal >> dist/SBOM.txt
+          cd dist
+          sed -i '/  SBOM.txt$/d' SHA256SUMS
+          sha256sum assistant-sandbox-windows-amd64.exe SBOM.txt >> SHA256SUMS
       - name: Prepare draft release
         shell: bash
         env:
@@ -64,7 +113,7 @@ jobs:
           release=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" |
             jq -sc --arg tag "$RELEASE_TAG" 'map(.[]) | map(select(.tag_name == $tag))')
           if [ "$release" = '[]' ]; then
-            gh release create "$RELEASE_TAG" dist/assistant-sandbox-linux-amd64 \
+            gh release create "$RELEASE_TAG" dist/assistant-sandbox-linux-amd64 dist/assistant-sandbox-windows-amd64.exe \
               dist/assistant-sandbox-core-linux-amd64.bundle dist/*.whl dist/*.tgz dist/SBOM.txt dist/SHA256SUMS \
               --verify-tag --generate-notes --draft
           else
@@ -74,7 +123,7 @@ jobs:
               echo "Refusing to modify an existing published release or ambiguous draft" >&2
               exit 1
             fi
-            gh release upload "$RELEASE_TAG" dist/assistant-sandbox-linux-amd64 \
+            gh release upload "$RELEASE_TAG" dist/assistant-sandbox-linux-amd64 dist/assistant-sandbox-windows-amd64.exe \
               dist/assistant-sandbox-core-linux-amd64.bundle dist/*.whl dist/*.tgz dist/SBOM.txt dist/SHA256SUMS --clobber
           fi
       - name: Download and verify release in an empty directory
@@ -87,6 +136,7 @@ jobs:
           mkdir -p "$download"
           gh release download "$RELEASE_TAG" -D "$download"
           cmp dist/SHA256SUMS "$download/SHA256SUMS"
+          test -s "$download/assistant-sandbox-windows-amd64.exe"
           sh testdata/release/verify-download.sh "$download" "$RELEASE_TAG"
       - name: Verify downloaded CLI through a real PTY
         run: |

@@ -27,6 +27,10 @@ sha256sum -c SHA256SUMS
 grep -q 'assistant-sandbox' SBOM.txt
 
 file assistant-sandbox-linux-amd64 | grep -F 'ELF 64-bit LSB executable, x86-64'
+if [ -f assistant-sandbox-windows-amd64.exe ]; then
+  grep -F '  assistant-sandbox-windows-amd64.exe' SHA256SUMS >/dev/null
+  file assistant-sandbox-windows-amd64.exe | grep -E 'PE32\+ executable.*x86-64'
+fi
 
 chmod a+x assistant-sandbox-linux-amd64
 actual=$(PATH=/nonexistent ./assistant-sandbox-linux-amd64 --version)

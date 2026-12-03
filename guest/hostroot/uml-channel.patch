@@ -49,7 +49,7 @@
 +}
 --- /dev/null
 +++ b/arch/um/drivers/assistant_channel.c
-@@ -0,0 +1,183 @@
+@@ -0,0 +1,192 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +#include <linux/fs.h>
 +#include <linux/init.h>
@@ -175,6 +175,7 @@
 +static struct assistant_channel archive = ASSISTANT_CHANNEL("assistant-archive");
 +static struct assistant_channel share = ASSISTANT_CHANNEL("assistant-share");
 +static struct assistant_channel input = ASSISTANT_CHANNEL("assistant-input");
++static struct assistant_channel network = ASSISTANT_CHANNEL("assistant-network");
 +
 +static int __init archive_fd(char *parameter)
 +{
@@ -193,6 +194,12 @@
 +	return kstrtoint(parameter, 10, &input.fd) == 0;
 +}
 +__setup("assistant_input=", input_fd);
++
++static int __init network_fd(char *parameter)
++{
++	return kstrtoint(parameter, 10, &network.fd) == 0;
++}
++__setup("assistant_network=", network_fd);
 +
 +static int __init channel_register(struct assistant_channel *channel)
 +{
@@ -230,6 +237,8 @@
 +	if (err)
 +		return err;
 +	err = channel_register(&share);
-+	return err ? err : channel_register(&input);
++	if (!err)
++		err = channel_register(&input);
++	return err ? err : channel_register(&network);
 +}
 +device_initcall(assistant_channels_init);

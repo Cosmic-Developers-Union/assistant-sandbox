@@ -24,6 +24,8 @@
 
 内嵌与适配代码:
 
+- Windows 工作区通过 cap-std 和 cap-fs-ext v4.0.3 限制访问范围。采用 [MIT 许可](licenses/cap-std-MIT)。
+- QEMU 通道用 getrandom v0.4.3 生成会话令牌。采用 [MIT 许可](licenses/getrandom-MIT)。
 - noVNC v1.7.0，MPL-2.0。浏览器发行文件和源码地址见 [noVNC 许可清单](internal/desktopview/viewer/LICENSE.txt)。
 
 - 内嵌 UML 的加载器与 libc 来自 Debian trixie amd64 的 glibc 2.41-12+deb13u5。

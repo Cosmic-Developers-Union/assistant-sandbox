@@ -32,7 +32,7 @@ make build
 
 Nano 为 Windows、macOS、Linux 和 Web 提供 Bash 兼容解释器、内置命令和虚拟文件系统。Nano 可以在各端运行同一套脚本和文件操作。`make nano` 生成独立的 `dist/assistant-nano`，构建只需要 Go。`make nano-web` 生成 `dist/nano-web`，通过 localhost 或 HTTPS 提供该目录即可打开浏览器终端。页面可将工作区快照保存到浏览器存储。
 
-Windows amd64 构建使用 `make windows`。在 Linux 构建机安装 `cargo-xwin`、Clang、LLVM、7-Zip 与 `x86_64-pc-windows-msvc` Rust target 后，产物位于 `dist/assistant-sandbox-windows-amd64.exe`。下载的 [QEMU 运行文件](https://qemu.weilnetz.de/w64/2026/) 从 [发行者源码](https://repo.or.cz/qemu/ar7.git) 构建。Windows 使用独立 QCOW2 磁盘保存数据，宿主目录共享仍待实现。
+Windows amd64 构建使用 `make windows`。在 Linux 构建机安装 `cargo-xwin`、Clang、LLVM、7-Zip 与 `x86_64-pc-windows-msvc` Rust target 后，产物位于 `dist/assistant-sandbox-windows-amd64.exe`。Windows 和 Linux 的 QEMU 路线支持 `--dir`、`--read-only` 和 QCOW2。Windows 可执行文件内置 [QEMU 运行文件](https://qemu.weilnetz.de/w64/2026/)。
 
 ## SDK
 
@@ -64,7 +64,11 @@ with Runtime("assistant-sandbox-core-linux-amd64.bundle").create() as session:
 
 `assistant-sandbox mcp` 通过标准输入输出为 MCP 客户端提供连续 Bash。添加 `--desktop` 可使用同一客体的截图和键鼠工具。 [MCP 配置](docs/runtime/sessions.md#mcp)
 
-`assistant-sandbox serve` 提供带身份验证的本地 Host API。客户端可按 ID 接回已有的 sandbox 和 Shell，也可从已收到的事件序号续读命令输出。 [Host API](docs/runtime/sessions.md#host-api)
+`assistant-sandbox serve` 提供带身份验证的本地 Host API。三个 SDK、MCP 和浏览器可以按 ID 接入同一台客体，命令事件也可从指定序号继续读取。 [Host API](docs/runtime/sessions.md#host-api)
+
+## 开发网络
+
+用 `--allow-egress HOST[:PORT]` 授权客体的 HTTPS 代理访问指定域名。用 `--publish HOST_PORT:GUEST_PORT` 从宿主回环地址访问监听在客体回环地址的 Web 服务。这两个选项可重复。 [网络配置](docs/runtime/sessions.md#开发网络)
 
 ## 存储和目录
 

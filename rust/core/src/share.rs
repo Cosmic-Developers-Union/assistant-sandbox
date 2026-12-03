@@ -7,51 +7,35 @@ use std::{
         fd::{AsRawFd, FromRawFd, RawFd},
         unix::{
             ffi::OsStrExt,
-            fs::{FileExt, MetadataExt},
+            fs::{FileExt, MetadataExt, OpenOptionsExt},
         },
     },
     path::{Path, PathBuf},
 };
 
-const MAX_MESSAGE: usize = 16 << 10;
+use crate::share_wire::{self, MAX_MESSAGE, Reply, Wire};
 const RESOLVE_BENEATH: u64 = 0x08;
 const RESOLVE_NO_SYMLINKS: u64 = 0x04;
 
-pub fn serve(mut stream: impl Read + Write, root: File, read_only: bool) -> io::Result<()> {
+pub fn open(path: &Path) -> io::Result<File> {
+    fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_PATH)
+        .open(path)
+}
+
+pub fn serve(stream: impl Read + Write, root: File, read_only: bool) -> io::Result<()> {
     let mut share = Share {
         root,
         fids: HashMap::new(),
         read_only,
         size: MAX_MESSAGE,
     };
-    let mut size = [0; 4];
-    while stream.read(&mut size[..1])? != 0 {
-        stream.read_exact(&mut size[1..])?;
-        let length = u32::from_le_bytes(size) as usize;
-        if length < 7 || length > share.size {
-            return Err(errno(libc::EPROTO));
-        }
-        let mut message = vec![0; length - 4];
-        stream.read_exact(&mut message)?;
-        let kind = message[0];
-        let tag = &message[1..3];
-        let (response, reply) = match share.request(kind, Wire(&message[3..])) {
-            Ok(data) => (kind + 1, data),
-            Err(error) => (
-                7,
-                error
-                    .raw_os_error()
-                    .unwrap_or(libc::EIO)
-                    .to_le_bytes()
-                    .to_vec(),
-            ),
-        };
-        let length = (reply.len() + 7) as u32;
-        stream.write_all(&length.to_le_bytes())?;
-        stream.write_all(&[response, tag[0], tag[1]])?;
-        stream.write_all(&reply)?;
-    }
-    Ok(())
+    share_wire::serve(stream, |kind, wire| {
+        share
+            .request(kind, wire)
+            .map_err(|error| error.raw_os_error().unwrap_or(libc::EIO) as u32)
+    })
 }
 
 struct Fid {
@@ -68,6 +52,9 @@ struct Share {
 
 impl Share {
     fn request(&mut self, kind: u8, mut wire: Wire<'_>) -> io::Result<Vec<u8>> {
+        if wire.len() + 7 > self.size {
+            return Err(errno(libc::EPROTO));
+        }
         let mut reply = Vec::new();
         match kind {
             100 => {
@@ -545,50 +532,11 @@ fn component(name: &[u8]) -> io::Result<OsString> {
     Ok(OsStr::from_bytes(name).to_os_string())
 }
 
-struct Wire<'a>(&'a [u8]);
-
-impl<'a> Wire<'a> {
-    fn take(&mut self, count: usize) -> io::Result<&'a [u8]> {
-        if count > self.0.len() {
-            return Err(errno(libc::EPROTO));
-        }
-        let (value, tail) = self.0.split_at(count);
-        self.0 = tail;
-        Ok(value)
-    }
-    fn u16(&mut self) -> io::Result<u16> {
-        Ok(u16::from_le_bytes(self.take(2)?.try_into().unwrap()))
-    }
-    fn u32(&mut self) -> io::Result<u32> {
-        Ok(u32::from_le_bytes(self.take(4)?.try_into().unwrap()))
-    }
-    fn u64(&mut self) -> io::Result<u64> {
-        Ok(u64::from_le_bytes(self.take(8)?.try_into().unwrap()))
-    }
-    fn string(&mut self) -> io::Result<&'a [u8]> {
-        let length = self.u16()?;
-        self.take(length as usize)
-    }
-}
-
-trait Reply {
-    fn u32(&mut self, value: u32);
-    fn u64(&mut self, value: u64);
-    fn string(&mut self, value: &[u8]);
+trait LinuxReply {
     fn qid(&mut self, info: &Metadata);
 }
 
-impl Reply for Vec<u8> {
-    fn u32(&mut self, value: u32) {
-        self.extend(value.to_le_bytes());
-    }
-    fn u64(&mut self, value: u64) {
-        self.extend(value.to_le_bytes());
-    }
-    fn string(&mut self, value: &[u8]) {
-        self.extend((value.len() as u16).to_le_bytes());
-        self.extend_from_slice(value);
-    }
+impl LinuxReply for Vec<u8> {
     fn qid(&mut self, info: &Metadata) {
         self.push(if info.is_dir() {
             0x80

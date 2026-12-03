@@ -382,10 +382,23 @@ func cancelRun(g *guest, w http.ResponseWriter, r *http.Request) {
 
 // A viewer URL grants access only to the display of its sandbox.
 func (h *Host) openView(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("sandbox")
+	h.mu.Lock()
+	entry := h.guests[id]
+	h.mu.Unlock()
+	if entry == nil {
+		fail(w, http.StatusNotFound, errors.New("sandbox not found"))
+		return
+	}
+	display, err := entry.vm.Desktop(r.Context())
+	if err != nil {
+		fail(w, http.StatusBadGateway, err)
+		return
+	}
+	display.Close()
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	entry := h.guests[r.PathValue("sandbox")]
-	if entry == nil {
+	if h.guests[id] != entry {
 		fail(w, http.StatusNotFound, errors.New("sandbox not found"))
 		return
 	}

@@ -56,6 +56,8 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	allowGuestRWX := flags.Bool("allow-guest-rwx", true, "允许客体 JIT 使用可写可执行页（当前后端要求启用）")
 	session := flags.Bool("session", false, "从 stdin 运行 shell 并保持同一 VM 会话")
 	desktop := flags.Bool("desktop", false, "启用客体桌面并打印 noVNC 地址")
+	attach := attachFlags(flags)
+	egress, publish := networkFlags(flags)
 	dryRun := flags.Bool("dry-run", false, "显示执行配置")
 	debug := flags.Bool("debug", false, "输出调试信息")
 	verbose := flags.Bool("verbose", false, "显示版本和实际执行后端")
@@ -131,6 +133,25 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	if *dryRun {
 		return 0, nil
 	}
+	if *attach.address != "" || *attach.id != "" {
+		if !*desktop {
+			return 2, errors.New("--host and --sandbox require --desktop")
+		}
+		if flags.Changed("engine") || flags.Changed("memory") || flags.Changed("dir") ||
+			flags.Changed("disk") || flags.Changed("allow-egress") || flags.Changed("publish") || *readOnly {
+			return 2, errors.New("configure workspace, disks, memory and network when creating the sandbox")
+		}
+		guest, err := attach.connect(ctx)
+		if err != nil {
+			return 1, err
+		}
+		viewer, err := guest.DesktopURL(ctx)
+		if err != nil {
+			return 1, err
+		}
+		_, err = fmt.Fprintln(stdout, viewer)
+		return 0, err
+	}
 	r, err := cliRuntime()
 	if err != nil {
 		return 1, err
@@ -139,6 +160,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		Engine: *engine, Shell: string(selectedShell), Term: os.Getenv("TERM"),
 		Directory: *dir, ReadOnly: *readOnly, System: diskPath,
 		Mounts: sdkMounts(volumes), MemoryMiB: memoryBytes >> 20, Debug: *debug,
+		AllowEgress: *egress, Publish: *publish,
 	}
 	if *desktop {
 		return runDesktop(ctx, r, config, stdout, stderr)
