@@ -93,7 +93,7 @@ jobs:
           download="$RUNNER_TEMP/release-download"
           PATH=/nonexistent /usr/bin/python3 testdata/release/pty-node-check.py \
             "$download/assistant-sandbox-linux-amd64" "$RUNNER_TEMP/release-pty/guest.log"
-          PATH=/nonexistent /usr/bin/python3 testdata/release/work-check.py \
+          PATH=/nonexistent /usr/bin/python3 testdata/release/mcp-check.py \
             "$download/assistant-sandbox-linux-amd64"
       - uses: actions/upload-artifact@v4
         if: always()

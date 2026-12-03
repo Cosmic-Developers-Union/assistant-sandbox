@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Exercise the local resource API, independent of Responses."""
+"""Exercise the local resource API and noVNC entry points."""
 
 import base64
 import json
 from pathlib import Path
+import select
 import signal
 import socket
 import struct
@@ -93,6 +94,22 @@ def check(binary: Path, engine: str) -> None:
             assert server.wait(timeout=10) == 0
 
 
+def check_desktop_flag(binary: Path, engine: str) -> None:
+    with subprocess.Popen(
+        [str(binary), "--desktop", "--engine", engine, "--memory", "768m"], stdout=subprocess.PIPE
+    ) as server:
+        try:
+            assert select.select([server.stdout], [], [], 65)[0], "no desktop URL"
+            check_viewer(server.stdout.readline().decode().strip())
+        finally:
+            if server.poll() is None:
+                server.send_signal(signal.SIGINT)
+            assert server.wait(timeout=10) == 0
+
+
 if __name__ == "__main__":
-    check(Path(sys.argv[1]).resolve(), sys.argv[2] if len(sys.argv) > 2 else "auto")
-    print("Host lifecycle, stateful shell, stream replay and RFB viewer passed")
+    binary = Path(sys.argv[1]).resolve()
+    engine = sys.argv[2] if len(sys.argv) > 2 else "auto"
+    check(binary, engine)
+    check_desktop_flag(binary, engine)
+    print("Host lifecycle, stateful shell, stream replay and noVNC entry points passed")

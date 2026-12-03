@@ -28,7 +28,7 @@
 | x86-64 用户态内核 | `rust/core` | 在私有临时目录启动随构建分发的 UML 内核，以独立控制台和控制套接字桥接输入和输出。内核配置关闭宿主文件系统及联网驱动 |
 | 并发命令与 SDK | `sdk/go`、`sdk/python`、`sdk/typescript`、`rust/guest-agent` | 客户端从调用方提供的核心包启动 Rust 运行时。客体代理管理 Bash、进程组和逐条输出 |
 | x86-64 QEMU TCG | `rust/core/src/qemu.rs` | 以当前用户启动 QEMU，关闭客体网卡，使用回环字符通道传递客体输入、输出和受限 APT 请求。Windows 用 Job Object 管理子进程生命周期 |
-| Work 工具执行 | `adapters/responses` | 在宿主侧翻译 Responses 工具消息，通过 SDK 调用客体 Shell 和桌面 |
+| MCP 工具执行 | `cmd/assistant-sandbox/mcp.go`、`adapters/mcp` | 通过 stdio 接收标准 MCP 工具调用。宿主启动参数授权共享目录、持久盘和桌面，由 SDK 管理客体会话 |
 | QCOW2 持久化 | `rust/core/src/block.rs`、`rust/core/src/migration.rs` | 在授权路径上锁定原文件并同步块写入。旧快照在客体完成导入后才替换 |
 | amd64 工作区 | `rust/core/src/share.rs` | 从授权目录句柄解析 9P 路径。只打开普通文件和目录 |
 | Debian APT | `rust/core/src/archive.rs`、`rust/guest-agent/src/apt.rs` | 经继承的匿名套接字向指定 Debian 归档转发 GET 和 HEAD |

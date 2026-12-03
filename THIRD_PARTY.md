@@ -16,6 +16,11 @@
 - github.com/gofrs/flock v0.13.0，BSD-3-Clause。完整许可见 [gofrs-flock-LICENSE](licenses/gofrs-flock-LICENSE)。
 - golang.org/x/term v0.46.0，BSD-3-Clause(Go 许可)。完整许可见 [x-term-LICENSE](licenses/x-term-LICENSE)。
 - github.com/klauspost/compress v1.20.5，BSD-3-Clause。来源：https://github.com/klauspost/compress/tree/v1.20.5 ，完整许可见 [klauspost-compress-LICENSE](licenses/klauspost-compress-LICENSE)。
+- github.com/modelcontextprotocol/go-sdk v1.9.0，Apache-2.0 和 MIT。完整许可见 [mcp-go-sdk-LICENSE](licenses/mcp-go-sdk-LICENSE)。
+- github.com/google/jsonschema-go v0.4.3，MIT。完整许可见 [jsonschema-go-LICENSE](licenses/jsonschema-go-LICENSE)。
+- github.com/segmentio/asm v1.1.3 和 github.com/segmentio/encoding v0.5.4，MIT。完整许可见 [segmentio-asm-LICENSE](licenses/segmentio-asm-LICENSE) 和 [segmentio-encoding-LICENSE](licenses/segmentio-encoding-LICENSE)。
+- github.com/yosida95/uritemplate/v3 v3.0.2，BSD-3-Clause。完整许可见 [uritemplate-LICENSE](licenses/uritemplate-LICENSE)。
+- golang.org/x/oauth2 v0.35.0、golang.org/x/sync v0.24.0 和 golang.org/x/time v0.15.0，BSD-3-Clause。三者使用相同的 [Go 许可文本](licenses/x-crypto-LICENSE)。
 
 内嵌与适配代码:
 

@@ -42,8 +42,8 @@ jobs:
         run: |
           PATH=/nonexistent /usr/bin/python3 testdata/release/pty-node-check.py \
             ./assistant-sandbox "${RUNNER_TEMP}/guest.pty.log"
-      - name: Verify Responses tools in one Work session
-        run: PATH=/nonexistent /usr/bin/python3 testdata/release/work-check.py ./assistant-sandbox
+      - name: Verify MCP tools with and without a desktop
+        run: PATH=/nonexistent /usr/bin/python3 testdata/release/mcp-check.py ./assistant-sandbox
       - name: Boot the Debian guest on QEMU TCG
         run: |
           sudo apt-get update

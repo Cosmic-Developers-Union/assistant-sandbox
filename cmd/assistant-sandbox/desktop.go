@@ -14,37 +14,18 @@ import (
 
 	"github.com/Cosmic-Developers-Union/assistant-sandbox/internal/desktopview"
 	sandbox "github.com/Cosmic-Developers-Union/assistant-sandbox/sdk/go"
-	"github.com/spf13/pflag"
 )
 
-func runDesktop(ctx context.Context, args []string, stdout, stderr io.Writer) (code int, err error) {
-	flags := pflag.NewFlagSet("assistant-sandbox desktop", pflag.ContinueOnError)
-	flags.SetOutput(stderr)
-	engine := flags.String("engine", "auto", "Guest engine: auto, uml, or qemu")
-	dir := flags.String("dir", "", "Host directory to share with the guest")
-	system := flags.String("disk", "", "Persistent system QCOW2")
-	memory := flags.String("memory", "1g", "Guest memory")
-	if err = flags.Parse(args); err != nil {
-		if errors.Is(err, pflag.ErrHelp) {
+func runDesktop(ctx context.Context, runtime sandbox.Runtime, options sandbox.Options, stdout, stderr io.Writer) (code int, err error) {
+	lifetime, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancel()
+	stopBoot := context.AfterFunc(ctx, cancel)
+	guest, err := runtime.Create(lifetime, options, stderr)
+	stopBoot()
+	if err != nil {
+		if ctx.Err() != nil {
 			return 0, nil
 		}
-		return 2, err
-	}
-	if flags.NArg() != 0 {
-		return 2, errors.New("desktop does not accept positional arguments")
-	}
-	bytes, err := parseMemory(*memory)
-	if err != nil {
-		return 2, err
-	}
-	runtime, err := cliRuntime()
-	if err != nil {
-		return 1, err
-	}
-	guest, err := runtime.Create(ctx, sandbox.Options{
-		Engine: *engine, Directory: *dir, System: *system, MemoryMiB: bytes >> 20,
-	}, stderr)
-	if err != nil {
 		return 1, err
 	}
 	defer func() { err = errors.Join(err, guest.Destroy()) }()

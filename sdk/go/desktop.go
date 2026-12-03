@@ -17,8 +17,8 @@ type Desktop struct {
 
 // Point describes a position in guest pixels.
 type Point struct {
-	X int `json:"x"`
-	Y int `json:"y"`
+	X int `json:"x,omitempty"`
+	Y int `json:"y,omitempty"`
 }
 
 // DesktopAction is one input event on the guest display.

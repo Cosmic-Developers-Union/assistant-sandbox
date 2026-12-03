@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"runtime"
 
-	"github.com/Cosmic-Developers-Union/assistant-sandbox/adapters/responses"
 	nativeshell "github.com/Cosmic-Developers-Union/assistant-sandbox/guest/native"
 	"github.com/Cosmic-Developers-Union/assistant-sandbox/internal/nanocli"
 	sandbox "github.com/Cosmic-Developers-Union/assistant-sandbox/sdk/go"
@@ -29,8 +28,11 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	if len(args) > 0 && args[0] == "serve" {
 		return runHost(ctx, args[1:], stdout, stderr)
 	}
+	if len(args) > 0 && args[0] == "mcp" {
+		return runMCP(ctx, args[1:], stdin, stdout, stderr)
+	}
 	if len(args) > 0 && args[0] == "desktop" {
-		return runDesktop(ctx, args[1:], stdout, stderr)
+		args = append([]string{"--desktop"}, args[1:]...)
 	}
 	if len(args) > 0 && args[0] == "nano" {
 		return nanocli.Run(ctx, args[1:], terminalPair(stdin, stdout), stdin, stdout, stderr)
@@ -53,7 +55,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	readOnly := flags.Bool("read-only", false, "以只读方式挂载宿主工作区")
 	allowGuestRWX := flags.Bool("allow-guest-rwx", true, "允许客体 JIT 使用可写可执行页（当前后端要求启用）")
 	session := flags.Bool("session", false, "从 stdin 运行 shell 并保持同一 VM 会话")
-	work := flags.Bool("work", false, "通过标准输入输出处理 Responses Shell 和 Computer Use 工具调用")
+	desktop := flags.Bool("desktop", false, "启用客体桌面并打印 noVNC 地址")
 	dryRun := flags.Bool("dry-run", false, "显示执行配置")
 	debug := flags.Bool("debug", false, "输出调试信息")
 	verbose := flags.Bool("verbose", false, "显示版本和实际执行后端")
@@ -66,7 +68,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	}
 	if *help {
 		_, _ = fmt.Fprintln(stderr, "assistant-sandbox exec --help   并发执行命令")
-		_, _ = fmt.Fprintln(stderr, "assistant-sandbox desktop      打开客体桌面\nassistant-sandbox nano         启动轻量 Shell")
+		_, _ = fmt.Fprintln(stderr, "assistant-sandbox mcp --help    启动 MCP 服务\nassistant-sandbox serve        启动本地 Host API\nassistant-sandbox nano         启动轻量 Shell")
 		flags.PrintDefaults()
 		return 0, nil
 	}
@@ -80,8 +82,8 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	if *readOnly && *dir == "" {
 		return 1, errors.New("--read-only requires --dir")
 	}
-	if *work && (flags.Changed("command") || flags.Changed("shell")) {
-		return 1, errors.New("--work cannot be combined with --command or --shell")
+	if *desktop && (flags.Changed("command") || *session || *noPTY || flags.Changed("shell")) {
+		return 1, errors.New("--desktop opens the guest terminal in the browser; remove --command, --session, --no-pty and --shell")
 	}
 	switch *backendName {
 	case "auto", "linux/amd64":
@@ -123,16 +125,28 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		}
 	}
 	if *debug || *dryRun {
-		_, _ = fmt.Fprintf(stderr, "工作区=%s shell=%s 只读=%t cpus=%d memory=%s\n",
-			workspace, selectedShell, *readOnly, *cpus, *memory)
+		_, _ = fmt.Fprintf(stderr, "工作区=%s shell=%s 只读=%t cpus=%d memory=%s desktop=%t\n",
+			workspace, selectedShell, *readOnly, *cpus, *memory, *desktop)
 	}
 	if *dryRun {
 		return 0, nil
 	}
+	r, err := cliRuntime()
+	if err != nil {
+		return 1, err
+	}
+	config := sandbox.Options{
+		Engine: *engine, Shell: string(selectedShell), Term: os.Getenv("TERM"),
+		Directory: *dir, ReadOnly: *readOnly, System: diskPath,
+		Mounts: sdkMounts(volumes), MemoryMiB: memoryBytes >> 20, Debug: *debug,
+	}
+	if *desktop {
+		return runDesktop(ctx, r, config, stdout, stderr)
+	}
 	// 终端里的裸 `assistant-sandbox` 不能把 stdin 读到 EOF:用户会
 	// 输入命令但永远没有 EOF,表现为卡住。交互终端自动进入逐行会话;
 	// 管道/文件输入仍保留“无 -c 时读取完整脚本”的语义。
-	if *work || (!*session && *command == "" && stdinIsTerminal(stdin)) {
+	if !*session && *command == "" && stdinIsTerminal(stdin) {
 		*session = true
 	}
 	if *command == "" && !*session {
@@ -142,7 +156,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		}
 		*command = string(data)
 	}
-	interactive := !*work && *session && !*noPTY && terminalPair(stdin, stdout)
+	interactive := *session && !*noPTY && terminalPair(stdin, stdout)
 	mode := sandbox.ModeCommand
 	switch {
 	case interactive:
@@ -171,31 +185,8 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		}
 		defer func() { _ = term.Restore(int(terminal.Fd()), state) }()
 	}
-	r, err := cliRuntime()
-	if err != nil {
-		return 1, err
-	}
-	config := sandbox.Options{
-		Mode: mode, Engine: *engine, Shell: string(selectedShell), Script: *command, Term: os.Getenv("TERM"),
-		Directory: *dir, ReadOnly: *readOnly, System: diskPath,
-		Mounts: sdkMounts(volumes), MemoryMiB: memoryBytes >> 20, Debug: *debug,
-	}
-	if *work {
-		guest, err := r.Create(ctx, config, stderr)
-		if err != nil {
-			return 1, err
-		}
-		if input, ok := stdin.(*os.File); ok {
-			stop := context.AfterFunc(ctx, func() { _ = input.Close() })
-			defer stop()
-		}
-		err = responses.Serve(ctx, guest, stdin, stdout)
-		err = errors.Join(err, guest.Destroy())
-		if err != nil {
-			return 1, err
-		}
-		return 0, nil
-	}
+	config.Mode = mode
+	config.Script = *command
 	return r.Run(ctx, config, stdin, stdout, stderr)
 }
 
