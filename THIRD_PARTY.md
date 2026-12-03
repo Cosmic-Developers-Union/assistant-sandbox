@@ -39,8 +39,8 @@
 - qiangli/coreutils 命令适配来源，MIT。来源：https://github.com/qiangli/coreutils ，保留许可见 [qiangli-coreutils-LICENSE](licenses/qiangli-coreutils-LICENSE)。
 - GoAWK 客体适配代码，MIT；保留的版权与许可见 [LICENSE.txt](userland/toolcompat/goawk/LICENSE.txt)。
 
-- 内嵌 Linux 6.12.117 用户态内核，GPL-2.0-only。源码与补丁的构建入口见
-  [build-uml.sh](guest/hostroot/build-uml.sh) 和 [Debian Linux 源码包](https://snapshot.debian.org/package/linux/6.12.117-1/)。
+- 内嵌 Linux 6.18.66 用户态内核，GPL-2.0-only。源码与补丁的构建入口见
+  [build-uml.sh](guest/hostroot/build-uml.sh) 和 [Linux 源码包](https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.66.tar.xz)。
   完整许可见 [GPL-2.0](licenses/GPL-2.0.txt)。
 - Debian 13 基础镜像由 [mmdebstrap 包清单](guest/hostroot/build-debian-rootfs.sh) 生成。
   Debian 用户态软件的版权及许可随客体各包的 `/usr/share/doc/*/copyright` 提供。

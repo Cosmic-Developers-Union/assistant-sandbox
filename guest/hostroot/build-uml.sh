@@ -1,30 +1,30 @@
 #!/bin/sh
-# Regenerate the bundled UML kernel from the pinned Debian source package.
+# Regenerate the bundled UML kernel from a pinned Linux LTS release.
 set -eu
 export LC_ALL=C
 
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 work=$(mktemp -d "${TMPDIR:-/tmp}/assistant-uml-build.XXXXXX")
 trap 'rm -rf "$work"' EXIT
-source_url=https://snapshot.debian.org/file/ddb56462304b35962000df021cd2cd9619ad1793
-source_deb=${1:-"$work/linux-source.deb"}
+source_url=https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.66.tar.xz
+source_tar=${1:-"$work/linux-source.tar.xz"}
 if [ "$#" -eq 0 ]; then
-    curl -fsSL --retry 3 "$source_url" -o "$source_deb"
+    curl -fsSL --retry 3 "$source_url" -o "$source_tar"
 fi
-printf '%s  %s\n' 9141325315c7f1eca682113d185a8c77c82814aa6e32f7e127e61d6106403835 "$source_deb" | sha256sum -c -
-dpkg-deb -x "$source_deb" "$work/package"
+printf '%s  %s\n' ec20b4abccab56c0656ae93aa869d650b3436edb6a88cf557b66fb44911811a9 "$source_tar" | sha256sum -c -
 mkdir "$work/source" "$work/build"
-tar -xJf "$work/package/usr/src/linux-source-6.12.tar.xz" -C "$work/source" --strip-components=1
+tar -xJf "$source_tar" -C "$work/source" --strip-components=1
 patch -d "$work/source" -p1 < "$here/uml-ubd-fd.patch"
 patch -d "$work/source" -p1 < "$here/uml-channel.patch"
 patch -d "$work/source" -p1 < "$here/uml-block-batch.patch"
+patch -d "$work/source" -p1 < "$here/uml-executable-stub.patch"
 
 kernel_make() {
     make -C "$work/source" ARCH=um SUBARCH=x86_64 O="$work/build" "$@"
 }
 kernel_make defconfig
 "$work/source/scripts/config" --file "$work/build/.config" \
-    --disable HOSTFS --disable UML_NET --disable MCONSOLE --disable MODULES \
+    --disable HOSTFS --disable UML_NET_VECTOR --disable MCONSOLE --disable MODULES \
     --disable VIRTIO_UML --disable UML_WATCHDOG --disable STATIC_LINK \
     --disable RAID6_PQ_BENCHMARK \
     --disable DEBUG_INFO_DWARF_TOOLCHAIN_DEFAULT --enable DEBUG_INFO_NONE \

@@ -1,0 +1,78 @@
+--- a/arch/um/os-Linux/skas/process.c
++++ b/arch/um/os-Linux/skas/process.c
+@@ -367,4 +366,0 @@
+-#ifndef MFD_EXEC
+-#define MFD_EXEC 0x0010U
+-#endif
+-
+@@ -374,7 +370 @@
+-	char *tmpfile = NULL;
+-
+-	stub_exe_fd = memfd_create("uml-userspace",
+-				   MFD_EXEC | MFD_CLOEXEC | MFD_ALLOW_SEALING);
+-
+-	if (stub_exe_fd < 0) {
+-		printk(UM_KERN_INFO "Could not create executable memfd, using temporary file!");
++	char *tmpfile;
+@@ -382,13 +372,12 @@
+-		tmpfile = malloc(strlen(tempdir) +
+-				  strlen(STUB_EXE_NAME_TEMPLATE) + 1);
+-		if (tmpfile == NULL)
+-			panic("Failed to allocate memory for stub binary name");
+-
+-		strcpy(tmpfile, tempdir);
+-		strcat(tmpfile, STUB_EXE_NAME_TEMPLATE);
+-
+-		stub_exe_fd = mkstemp(tmpfile);
+-		if (stub_exe_fd < 0)
+-			panic("Could not create temporary file for stub binary: %d",
+-			      -errno);
+-	}
++	/* Some hosts permit memfd_create but deny executing the result. */
++	tmpfile = malloc(strlen(tempdir) + strlen(STUB_EXE_NAME_TEMPLATE) + 1);
++	if (tmpfile == NULL)
++		panic("Failed to allocate memory for stub binary name");
++
++	strcpy(tmpfile, tempdir);
++	strcat(tmpfile, STUB_EXE_NAME_TEMPLATE);
++
++	stub_exe_fd = mkstemp(tmpfile);
++	if (stub_exe_fd < 0)
++		panic("Could not create temporary file for stub binary: %d",
++		      -errno);
+@@ -403,2 +392 @@
+-			if (tmpfile)
+-				unlink(tmpfile);
++			unlink(tmpfile);
+@@ -411,16 +399,4 @@
+-	if (!tmpfile) {
+-		fcntl(stub_exe_fd, F_ADD_SEALS,
+-		      F_SEAL_WRITE | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL);
+-	} else {
+-		if (fchmod(stub_exe_fd, 00500) < 0) {
+-			unlink(tmpfile);
+-			panic("Could not make stub binary executable: %d",
+-			      -errno);
+-		}
+-
+-		close(stub_exe_fd);
+-		stub_exe_fd = open(tmpfile, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+-		if (stub_exe_fd < 0) {
+-			unlink(tmpfile);
+-			panic("Could not reopen stub binary: %d", -errno);
+-		}
++	if (fchmod(stub_exe_fd, 00500) < 0) {
++		unlink(tmpfile);
++		panic("Could not make stub binary executable: %d", -errno);
++	}
+@@ -427,0 +404,3 @@
++	close(stub_exe_fd);
++	stub_exe_fd = open(tmpfile, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
++	if (stub_exe_fd < 0) {
+@@ -429 +408 @@
+-		free(tmpfile);
++		panic("Could not reopen stub binary: %d", -errno);
+@@ -430,0 +410,3 @@
++
++	unlink(tmpfile);
++	free(tmpfile);

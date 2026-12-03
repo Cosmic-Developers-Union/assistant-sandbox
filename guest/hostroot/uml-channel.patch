@@ -1,7 +1,7 @@
 --- a/arch/um/drivers/Makefile
 +++ b/arch/um/drivers/Makefile
-@@ -47,7 +47,7 @@
- obj-$(CONFIG_UML_NET) += net.o 
+@@ -30,7 +30,7 @@
+ obj-$(CONFIG_UML_NET_VECTOR) += vector.o
  obj-$(CONFIG_MCONSOLE) += mconsole.o
  obj-$(CONFIG_MMAPPER) += mmapper_kern.o 
 -obj-$(CONFIG_BLK_DEV_UBD) += ubd.o 
