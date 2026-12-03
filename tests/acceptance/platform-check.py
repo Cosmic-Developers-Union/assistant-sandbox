@@ -98,7 +98,8 @@ def invoke_mcp(binary, host, guest, shell, token):
 def read_run(guest, script, shell=None, timeout_ms=None):
     run = guest.run(script, shell=shell, timeout_ms=timeout_ms)
     events = list(guest.events(run))
-    assert events[-1]["outcome"].get("code") == 0, events[-1]
+    stderr = b"".join(base64.b64decode(event["data"]) for event in events if event["stream"] == "stderr")
+    assert events[-1]["outcome"].get("code") == 0, (events[-1], stderr.decode(errors="replace"))
     return b"".join(base64.b64decode(event["data"]) for event in events if event["stream"] == "stdout")
 
 
@@ -168,7 +169,15 @@ python3 -m http.server --bind 127.0.0.1 --directory /tmp 8080 >/tmp/http-check.l
                     result = read_run(guest, """mkdir -p /tmp/browser-check-profile
 printf '%s\n' 'user_pref("browser.shell.checkDefaultBrowser", false);' > /tmp/browser-check-profile/user.js
 firefox-esr --no-remote --profile /tmp/browser-check-profile http://127.0.0.1:8080 >/tmp/firefox-check.log 2>&1 &
-xdotool search --sync --onlyvisible --name 'Sandbox Platform Preview' getwindowname
+browser_pid=$!
+until title=$(xdotool search --onlyvisible --limit 1 --name 'Sandbox Platform Preview' getwindowname 2>/dev/null) && [ -n "$title" ]; do
+    if ! kill -0 "$browser_pid" 2>/dev/null; then
+        cat /tmp/firefox-check.log >&2
+        exit 1
+    fi
+    sleep 0.2
+done
+printf '%s\\n' "$title"
 """, shell, timeout_ms=limits[2] * 1000)
                     browser_ready = monotonic() - started
                     assert b"Sandbox Platform Preview" in result and browser_ready < limits[2], browser_ready

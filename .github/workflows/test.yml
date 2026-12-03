@@ -121,10 +121,12 @@ jobs:
         with:
           name: assistant-sandbox-windows-amd64
       - name: Verify Windows CLI commands
+        id: windows_cli
         run: python -X utf8 tests/acceptance/windows-cli-check.py ./assistant-sandbox-windows-amd64.exe
       - name: Verify Windows operation as a standard user
         run: ./tests/acceptance/windows-standard-user.ps1 ./assistant-sandbox-windows-amd64.exe
       - name: Build and verify Windows native SDK packages
+        if: ${{ !cancelled() && steps.windows_cli.conclusion == 'success' }}
         shell: bash
         run: |
           sh tools/release/build-sdk-packages.sh dist/sdk python
