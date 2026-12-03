@@ -1,0 +1,2 @@
+# Shell scripts also run inside Linux guests when built on Windows.
+*.sh text eol=lf
