@@ -1,5 +1,5 @@
-// Package sandboxmcp exposes a local sandbox to an MCP client over stdio.
-package sandboxmcp
+// Package mcpserver exposes a local sandbox to an MCP client over stdio.
+package mcpserver
 
 import (
 	"context"

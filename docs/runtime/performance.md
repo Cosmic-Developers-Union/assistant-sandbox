@@ -187,7 +187,7 @@ V8 为这个循环生成的代码涉及数值对象分配和垃圾回收。
 
 ## linux/amd64 原生后端性能门禁（X12）
 
-`testdata/release/perf-node-check.py` 按 host/guest、guest/host 顺序交替执行
+`tests/acceptance/perf-node-check.py` 按 host/guest、guest/host 顺序交替执行
 五对真实 PTY 会话。每对分别测量 `Math.sqrt` 与 1 亿次整数异或循环。测试
 核对计算结果，并在运行 JavaScript 时发出 Ctrl-C，验证 Node 恢复提示符、
 `.exit` 返回 Bash，以及 Bash 仍能执行命令。
@@ -236,12 +236,12 @@ Linux `7.0.0-43-generic`）上实测。宿主与客体 Node 均为
 
 ```sh
 make build
-python3 testdata/release/perf-node-check.py ./assistant-sandbox \
+python3 tests/acceptance/perf-node-check.py ./assistant-sandbox \
   --host-node /path/to/node-v22.23.5/bin/node \
   --host-python /path/to/python3.12 \
   --output native-performance.json \
   --transcript-dir native-performance-transcripts
-python3 -m unittest discover -s testdata/release -p 'test_perf_samples.py' -v
+python3 -m unittest discover -s tests/acceptance -p 'test_perf_samples.py' -v
 ```
 
 固定超阈值样本 `perf-over-threshold.json` 的中位数比值为 3.03，

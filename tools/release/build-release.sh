@@ -15,7 +15,7 @@ make build GOOS=linux GOARCH=amd64 VERSION="$version" CLI_OUTPUT="$binary"
 staging=$(mktemp -d "$output/.sdk.XXXXXX")
 trap 'rm -rf "$staging"' EXIT
 core_dir=rust/target/x86_64-unknown-linux-gnu/release
-python3 rust/pack.py "$staging/assistant-sandbox-core-linux-amd64.bundle" \
+python3 tools/pack-bundle.py "$staging/assistant-sandbox-core-linux-amd64.bundle" \
     "$core_dir/assistant-sandbox-core" "$core_dir/assistant-sandbox-guest-agent"
 "${SANDBOX_PACKAGING_PYTHON:-python3}" -m pip wheel --no-deps --wheel-dir "$staging" ./sdk/python
 npm ci --prefix sdk/typescript --ignore-scripts --no-audit --no-fund

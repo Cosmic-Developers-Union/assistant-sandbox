@@ -15,6 +15,7 @@ import (
 
 var hostImportAllowlist = map[string]map[string]bool{
 	"os": {
+		"sdk/go/examples/shell/main.go":              true,
 		"cmd/assistant-nano/main.go":                 true,
 		"cmd/assistant-sandbox/exec.go":              true,
 		"sdk/go/runtime.go":                          true,
@@ -71,7 +72,8 @@ var hostImportAllowlist = map[string]map[string]bool{
 	},
 	"crypto/rand": {
 		"cmd/assistant-sandbox/serve.go":     true,
-		"host/host.go":                       true,
+		"internal/host/host.go":              true,
+		"internal/host/desktop.go":           true,
 		"cmd/assistant-sandbox/desktop.go":   true,
 		"platform/entropy/entropy_native.go": true,
 		"instance/native_pty_linux_amd64.go": true,

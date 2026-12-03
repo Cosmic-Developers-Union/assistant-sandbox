@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { Runtime } from "./src/index.ts";
+import { Runtime } from "assistant-sandbox";
 
 test("Rust core streams and cancels independent commands", { timeout: 20_000 }, async () => {
   const session = await new Runtime(process.env.ASSISTANT_SANDBOX_BUNDLE!).create();

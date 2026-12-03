@@ -12,7 +12,7 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 use sha2::{Digest, Sha256};
 
-use crate::block::Disk;
+use super::block::Disk;
 
 const LIMIT: usize = 1 << 30;
 

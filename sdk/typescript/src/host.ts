@@ -1,5 +1,5 @@
 import type { Options } from "./contract.ts";
-import type { DesktopAction, Outcome } from "./index.ts";
+import type { DesktopAction, Outcome } from "./runtime.ts";
 
 export interface HostInfo {
   id: string;

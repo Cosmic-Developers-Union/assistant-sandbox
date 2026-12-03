@@ -23,7 +23,7 @@ jobs:
       - run: go mod tidy -diff
       - run: make build
       - run: ASSISTANT_SANDBOX_BUNDLE="$PWD/assistant-sandbox" go test -p 4 ./...
-      - run: python3 -m unittest discover -s testdata/release -p 'test_perf_samples.py'
+      - run: python3 -m unittest discover -s tests/acceptance -p 'test_perf_samples.py'
       - uses: golangci/golangci-lint-action@v9
         with:
           version: v2.14.0
@@ -36,18 +36,18 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - run: npm ci --prefix sdk/typescript && npm run build --prefix sdk/typescript
       - run: make test-sdks
       - name: Verify the bundled guest from a real PTY
         run: |
-          PATH=/nonexistent /usr/bin/python3 testdata/release/pty-node-check.py \
+          PATH=/nonexistent /usr/bin/python3 tests/acceptance/pty-node-check.py \
             ./assistant-sandbox "${RUNNER_TEMP}/guest.pty.log"
       - name: Verify MCP tools with and without a desktop
-        run: PATH=/nonexistent /usr/bin/python3 testdata/release/mcp-check.py ./assistant-sandbox
+        run: PATH=/nonexistent /usr/bin/python3 tests/acceptance/mcp-check.py ./assistant-sandbox
       - name: Boot the Debian guest on QEMU TCG
         run: |
           sudo apt-get update
           sudo apt-get install -y qemu-system-x86
+          # shellcheck disable=SC2016
           ./assistant-sandbox --engine qemu --memory 768m -c 'test "$(uname -m)" = x86_64; test "$(pwd)" = /root/workspace'
           printf 'printf script-ok' | ./assistant-sandbox --engine qemu --memory 768m --session | grep -x script-ok
           ./assistant-sandbox exec --engine qemu --memory 768m 'printf exec-ok' | grep -x exec-ok
@@ -56,16 +56,16 @@ jobs:
           make nano nano-web
           ./dist/assistant-nano -c 'echo value > sample; cat sample | grep value' | grep -x value
       - name: Verify the local Host protocol
-        run: python3 testdata/release/host-check.py ./assistant-sandbox
+        run: python3 tests/acceptance/host-check.py ./assistant-sandbox
       - name: Verify workspace, attachment, network and startup budgets
         run: |
-          python3 testdata/release/platform-check.py ./assistant-sandbox uml --browser
-          python3 testdata/release/platform-check.py ./assistant-sandbox qemu --browser
+          python3 tests/acceptance/platform-check.py ./assistant-sandbox uml --browser
+          python3 tests/acceptance/platform-check.py ./assistant-sandbox qemu --browser
       - name: Check release downloads
         run: |
-          GOOS=darwin GOARCH=arm64 sh testdata/release/build-release.sh "${RUNNER_TEMP}/dist" ci
+          GOOS=darwin GOARCH=arm64 sh tools/release/build-release.sh "${RUNNER_TEMP}/dist" ci
           chmod 0644 "${RUNNER_TEMP}/dist/assistant-sandbox-linux-amd64"
-          sh testdata/release/verify-download.sh "${RUNNER_TEMP}/dist" ci
+          sh tests/acceptance/verify-download.sh "${RUNNER_TEMP}/dist" ci
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -112,7 +112,7 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $out -ne 'sdk-ok') { throw "SDK lifecycle failed" }
           $out = & $cli nano -c 'echo nano-ok > test; cat test'
           if ($LASTEXITCODE -ne 0 -or $out -ne 'nano-ok') { throw "Nano failed" }
-          ./testdata/release/windows-standard-user.ps1 $cli
+          ./tests/acceptance/windows-standard-user.ps1 $cli
 
   source-portability:
     runs-on: ubuntu-latest

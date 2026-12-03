@@ -17,14 +17,14 @@ PERF_TRANSCRIPTS ?= native-performance-transcripts
 build: guest-assets
 	@set -e; output=$$(mktemp "$(CLI_OUTPUT).tmp.XXXXXX"); trap 'rm -f "$$output"' EXIT; \
 		CGO_ENABLED=0 go build -trimpath -ldflags "-X main.version=$(VERSION)" -o "$$output" ./cmd/assistant-sandbox; \
-		python3 rust/pack.py "$$output" "$(SDK_BIN_DIR)/assistant-sandbox-core" "$(SDK_BIN_DIR)/assistant-sandbox-guest-agent"; \
+		python3 tools/pack-bundle.py "$$output" "$(SDK_BIN_DIR)/assistant-sandbox-core" "$(SDK_BIN_DIR)/assistant-sandbox-guest-agent"; \
 		chmod 0755 "$$output"; mv -f "$$output" "$(CLI_OUTPUT)"
 
 guest-assets:
 	@sh guest/hostroot/build-assets.sh
 	@CARGO_TARGET_DIR="$(CURDIR)/rust/target" RUSTFLAGS='-C target-feature=+crt-static' \
 		$(CARGO) build --release --locked --workspace --manifest-path rust/Cargo.toml --target $(SDK_TARGET)
-	@python3 sdk/generate.py "$(SDK_BIN_DIR)/assistant-sandbox-core"
+	@python3 tools/generate-sdk.py "$(SDK_BIN_DIR)/assistant-sandbox-core"
 
 rootfs:
 	sh guest/hostroot/build-uml-root.sh
@@ -34,7 +34,7 @@ install: build
 	install -m 0755 assistant-sandbox "$(PREFIX)/bin/assistant-sandbox"
 
 release:
-	sh testdata/release/build-release.sh dist "$(VERSION)"
+	sh tools/release/build-release.sh dist "$(VERSION)"
 
 # Build a self-contained Windows amd64 executable from Linux.
 windows: guest-assets
@@ -42,10 +42,10 @@ windows: guest-assets
 		--manifest-path rust/Cargo.toml --target x86_64-pc-windows-msvc -p assistant-sandbox-core
 	@mkdir -p dist
 	@set -e; stage=$$(mktemp -d dist/.windows.XXXXXX); trap 'rm -rf "$$stage"' EXIT; \
-		sh testdata/release/pack-qemu-windows.sh "$$stage/qemu.tar.gz"; \
+		sh tools/release/pack-qemu-windows.sh "$$stage/qemu.tar.gz"; \
 		CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-X main.version=$(VERSION)" \
 		-o "$$stage/assistant-sandbox.exe" ./cmd/assistant-sandbox; \
-		python3 rust/pack.py "$$stage/assistant-sandbox.exe" \
+		python3 tools/pack-bundle.py "$$stage/assistant-sandbox.exe" \
 		rust/target/x86_64-pc-windows-msvc/release/assistant-sandbox-core.exe \
 		"$(SDK_BIN_DIR)/assistant-sandbox-guest-agent" --qemu "$$stage/qemu.tar.gz"; \
 		mv -f "$$stage/assistant-sandbox.exe" dist/assistant-sandbox-windows-amd64.exe
@@ -72,9 +72,14 @@ test: build
 	$(MAKE) test-sdks CLI_OUTPUT="$(CLI_OUTPUT)"
 
 test-sdks:
+	npm ci --prefix sdk/typescript --ignore-scripts --no-audit --no-fund
+	npm run build --prefix sdk/typescript
 	ASSISTANT_SANDBOX_BUNDLE="$(abspath $(CLI_OUTPUT))" PYTHONPATH=sdk/python/src \
-		python3 sdk/python/test_runtime.py
-	ASSISTANT_SANDBOX_BUNDLE="$(abspath $(CLI_OUTPUT))" node --test sdk/typescript/test.ts
+		$(HOST_PYTHON) -m unittest discover -s sdk/python/tests
+	ASSISTANT_SANDBOX_BUNDLE="$(abspath $(CLI_OUTPUT))" npm test --prefix sdk/typescript
+	@set -e; output=$$(go run ./sdk/go/examples/shell "$(abspath $(CLI_OUTPUT))"); test "$$output" = 'hello from /tmp'
+	@set -e; output=$$(PYTHONPATH=sdk/python/src $(HOST_PYTHON) sdk/python/examples/shell.py "$(abspath $(CLI_OUTPUT))"); test "$$output" = 'hello from /tmp'
+	@set -e; output=$$($(HOST_NODE) sdk/typescript/examples/shell.ts "$(abspath $(CLI_OUTPUT))"); test "$$output" = 'hello from /tmp'
 
 toolchain:
 	@expected=$$(sed -n 's/^go \([0-9.]*\)$$/\1/p' go.mod); actual=$$(go version | sed 's/^go version go//; s/ .*//'); if [ "$$actual" != "$$expected" ]; then echo "Go $$actual, want $$expected" >&2; exit 1; fi; echo "Go $$actual, golangci-lint $(GOLANGCI_LINT_VERSION)"
@@ -87,6 +92,6 @@ getting-started: build
 	./assistant-sandbox -c 'python3 --version && node --version'
 
 perf-native: build
-	python3 testdata/release/perf-node-check.py ./assistant-sandbox \
+	python3 tests/acceptance/perf-node-check.py ./assistant-sandbox \
 		--host-node "$(HOST_NODE)" --host-python "$(HOST_PYTHON)" \
 		--output "$(PERF_OUTPUT)" --transcript-dir "$(PERF_TRANSCRIPTS)"

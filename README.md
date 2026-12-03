@@ -38,25 +38,15 @@ Windows amd64 构建使用 `make windows`。在 Linux 构建机安装 `cargo-xwi
 
 Rust 核心负责客体启动、并发执行、工作区和 QCOW2。Go、Python、TypeScript SDK 共用同一核心和版本化会话协议，CLI 通过 Go SDK 使用它。SDK 通过 `Create`、`create` 创建客体，通过 `Destroy`、`destroy` 销毁客体。构建时从 Rust 生成三种语言的会话配置类型和协议版本。
 
-| SDK | 入口 |
-| --- | --- |
-| Go | `github.com/Cosmic-Developers-Union/assistant-sandbox/sdk/go` |
-| Python | `assistant_sandbox.Runtime` |
-| TypeScript | `import { Runtime } from "assistant-sandbox"`（Node.js 22+） |
+| SDK | 入口 | 最小示例 |
+| --- | --- | --- |
+| Go | `github.com/Cosmic-Developers-Union/assistant-sandbox/sdk/go` | [Go](sdk/go/README.md) |
+| Python | `assistant_sandbox.Runtime` | [Python](sdk/python/README.md) |
+| TypeScript | `import { Runtime } from "assistant-sandbox"`（Node.js 22+） | [TypeScript](sdk/typescript/README.md) |
 
 三个 SDK 接收相同的核心包路径，例如发布产物 `assistant-sandbox-core-linux-amd64.bundle`。`make build` 生成的独立 CLI 也包含同一个核心包，可用于本地开发。
 
-```python
-from assistant_sandbox import Runtime
-
-with Runtime("assistant-sandbox-core-linux-amd64.bundle").create() as session:
-    a = session.exec("python3 --version")
-    b = session.exec("node --version")
-    for job in (a, b):
-        for event in job:
-            if event.type == "output":
-                print(job.id, event.stream, event.data.decode(), end="")
-```
+三个示例都在同一个 Bash 中执行两次命令。第一次设置目录和变量，第二次打印 `hello from /tmp`。
 
 `make release` 生成 CLI、独立核心包、Python wheel 和 npm 包。构建发行包还需要 pip 和 Node.js。Go 模块随同一源码标签分发。
 
@@ -65,6 +55,17 @@ with Runtime("assistant-sandbox-core-linux-amd64.bundle").create() as session:
 `assistant-sandbox mcp` 通过标准输入输出为 MCP 客户端提供连续 Bash。添加 `--desktop` 可使用同一客体的截图和键鼠工具。 [MCP 配置](docs/runtime/sessions.md#mcp)
 
 `assistant-sandbox serve` 提供带身份验证的本地 Host API。三个 SDK、MCP 和浏览器可以按 ID 接入同一台客体，命令事件也可从指定序号继续读取。 [Host API](docs/runtime/sessions.md#host-api)
+
+## 仓库布局
+
+| 路径 | 内容 |
+| --- | --- |
+| `rust/` | Cargo workspace，包含运行时核心、客体代理和会话协议 |
+| `sdk/` | Go、Python、TypeScript 的 SDK、测试和示例 |
+| `cmd/` | Assistant Sandbox 与 Nano 的命令行入口 |
+| `internal/` | Host API、MCP 和桌面转发的 Go 实现 |
+| `tools/` | 生成 SDK 类型、打包核心和制作发行产物 |
+| `tests/acceptance/` | 真实客体、PTY、桌面和发行产物验收脚本 |
 
 ## 开发网络
 

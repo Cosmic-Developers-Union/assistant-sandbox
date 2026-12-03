@@ -13,7 +13,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::share_wire::{self, MAX_MESSAGE, Reply, Wire};
+use super::wire::{self, MAX_MESSAGE, Reply, Wire};
 const RESOLVE_BENEATH: u64 = 0x08;
 const RESOLVE_NO_SYMLINKS: u64 = 0x04;
 
@@ -31,7 +31,7 @@ pub fn serve(stream: impl Read + Write, root: File, read_only: bool) -> io::Resu
         read_only,
         size: MAX_MESSAGE,
     };
-    share_wire::serve(stream, |kind, wire| {
+    wire::serve(stream, |kind, wire| {
         share
             .request(kind, wire)
             .map_err(|error| error.raw_os_error().unwrap_or(libc::EIO) as u32)

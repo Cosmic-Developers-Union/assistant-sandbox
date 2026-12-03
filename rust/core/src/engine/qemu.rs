@@ -11,14 +11,23 @@ use std::{
 use assistant_sandbox_protocol::{Launch, Mode};
 
 use crate::{
-    archive, assets::Assets, boot, collect_log, copy_output, invalid, network::Network, share,
-    stopped,
+    archive, assets::Assets, boot, collect_log, copy_output, invalid, network::Network, stopped,
+    workspace,
 };
 
 const BOOT_TIMEOUT: Duration = Duration::from_secs(45);
 
-pub fn run(assets: &Assets, launch: &Launch, memory: u32, scratch: &Path) -> io::Result<i32> {
-    let workspace = launch.directory.as_deref().map(share::open).transpose()?;
+pub(super) fn run(
+    assets: &Assets,
+    launch: &Launch,
+    memory: u32,
+    scratch: &Path,
+) -> io::Result<i32> {
+    let workspace = launch
+        .directory
+        .as_deref()
+        .map(workspace::open)
+        .transpose()?;
     let network = Network::open(launch)?;
     let work = tempfile::Builder::new()
         .prefix("assistant-qemu-")
@@ -138,7 +147,7 @@ pub fn run(assets: &Assets, launch: &Launch, memory: u32, scratch: &Path) -> io:
             let socket = share.connect(&mut child.0, until)?;
             let read_only = launch.read_only;
             thread::spawn(move || {
-                share::serve(authenticate(socket, &secret)?, workspace, read_only)
+                workspace::serve(authenticate(socket, &secret)?, workspace, read_only)
             });
         }
         if let (Some(network), Some(channel), Some(secret)) =

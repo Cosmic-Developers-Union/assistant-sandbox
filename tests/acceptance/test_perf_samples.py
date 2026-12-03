@@ -13,7 +13,7 @@ import unittest
 
 from perf_samples import NATIVE_LATENCY_LIMITS, evaluate_fixture, evaluate_node_repl, evaluate_pair_samples, evaluate_samples
 
-FIXTURE = Path(__file__).with_name("perf-over-threshold.json")
+FIXTURE = Path(__file__).parent / "fixtures" / "perf-over-threshold.json"
 EVALUATOR = Path(__file__).with_name("perf_samples.py")
 
 

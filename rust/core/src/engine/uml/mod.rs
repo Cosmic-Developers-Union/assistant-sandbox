@@ -1,3 +1,6 @@
+mod block;
+mod migration;
+
 use std::{
     fs::File,
     io::{self, BufRead, BufReader, Read, Write},
@@ -14,16 +17,16 @@ use std::{
 
 use assistant_sandbox_protocol::{Launch, Mode};
 
-use crate::{
-    archive,
-    assets::Assets,
-    block::{self, Disk},
-    boot, collect_log, copy_output,
-    migration::Migration,
-    share, stopped,
-};
+use crate::{archive, assets::Assets, boot, collect_log, copy_output, stopped, workspace};
 
-pub fn run(assets: &Assets, launch: &Launch, memory: u32, scratch: &Path) -> io::Result<i32> {
+use self::{block::Disk, migration::Migration};
+
+pub(super) fn run(
+    assets: &Assets,
+    launch: &Launch,
+    memory: u32,
+    scratch: &Path,
+) -> io::Result<i32> {
     let network = crate::network::Network::open(launch)?;
     let root = Disk::root(assets.root()?)?;
     let template = assets.unpack("system", 32 << 20)?;
@@ -111,7 +114,7 @@ pub fn run(assets: &Assets, launch: &Launch, memory: u32, scratch: &Path) -> io:
         })
         .transpose()?;
     let workspace = if let Some(path) = &launch.directory {
-        let directory = share::open(path)?;
+        let directory = workspace::open(path)?;
         Some((
             channel(&mut kernel, &mut passed, "assistant_share")?,
             directory,
@@ -139,7 +142,7 @@ pub fn run(assets: &Assets, launch: &Launch, memory: u32, scratch: &Path) -> io:
     }
     if let Some((workspace, directory)) = workspace {
         let read_only = launch.read_only;
-        thread::spawn(move || share::serve(workspace, directory, read_only));
+        thread::spawn(move || workspace::serve(workspace, directory, read_only));
     }
     if let Some(mut input) = input {
         thread::spawn(move || {

@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/Cosmic-Developers-Union/assistant-sandbox/host"
+	"github.com/Cosmic-Developers-Union/assistant-sandbox/internal/host"
 	"github.com/spf13/pflag"
 )
 

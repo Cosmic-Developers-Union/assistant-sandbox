@@ -1,17 +1,9 @@
 mod archive;
 mod assets;
-#[cfg(target_os = "linux")]
-mod block;
 mod boot;
-#[cfg(target_os = "linux")]
-mod migration;
+mod engine;
 mod network;
-mod qemu;
-#[cfg_attr(windows, path = "share_windows.rs")]
-mod share;
-mod share_wire;
-#[cfg(target_os = "linux")]
-mod uml;
+mod workspace;
 
 use std::{
     collections::BTreeSet,
@@ -92,20 +84,7 @@ fn run() -> io::Result<i32> {
     let mut launch: Launch = serde_json::from_slice(&config)?;
     let memory = prepare(&mut launch)?;
     let assets = Assets::open(Path::new(&path))?;
-    match engine(&launch.engine)? {
-        #[cfg(target_os = "linux")]
-        "uml" => uml::run(&assets, &launch, memory, scratch),
-        _ => qemu::run(&assets, &launch, memory, scratch),
-    }
-}
-
-fn engine(requested: &str) -> io::Result<&str> {
-    match requested {
-        "" | "auto" if cfg!(target_os = "linux") => Ok("uml"),
-        "" | "auto" | "qemu" => Ok("qemu"),
-        "uml" if cfg!(target_os = "linux") => Ok("uml"),
-        _ => Err(invalid("unavailable sandbox engine")),
-    }
+    engine::run(&assets, &launch, memory, scratch)
 }
 
 fn prepare(launch: &mut Launch) -> io::Result<u32> {

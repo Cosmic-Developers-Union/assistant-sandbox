@@ -17,7 +17,7 @@ use std::{
 use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
 use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 
-use crate::share_wire::{self, MAX_MESSAGE, Reply, Wire};
+use super::wire::{self, MAX_MESSAGE, Reply, Wire};
 
 const WRITE_FLAGS: u32 = 3 | 0x200 | 0x400;
 const REMOVE_DIR: u32 = 0x200;
@@ -41,7 +41,7 @@ pub fn serve(stream: impl Read + Write, root: Root, read_only: bool) -> io::Resu
         fids: HashMap::new(),
         size: MAX_MESSAGE,
     };
-    share_wire::serve(stream, |kind, wire| {
+    wire::serve(stream, |kind, wire| {
         share.request(kind, wire).map_err(linux_error)
     })
 }

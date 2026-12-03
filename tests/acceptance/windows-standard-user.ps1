@@ -13,10 +13,10 @@ try {
     if (-not (Get-LocalGroupMember -SID $users | Where-Object { $_.SID -eq $user.SID })) {
         Add-LocalGroupMember -SID $users -Member $user
     }
-    New-Item -ItemType Directory -Path "$stage\sdk\python\src", "$stage\testdata\release", "$stage\scratch" -Force | Out-Null
+    New-Item -ItemType Directory -Path "$stage\sdk\python\src", "$stage\tests\acceptance", "$stage\scratch" -Force | Out-Null
     Copy-Item $Binary "$stage\assistant-sandbox.exe"
     Copy-Item "$workspace\sdk\python\src\assistant_sandbox" "$stage\sdk\python\src" -Recurse
-    Copy-Item "$PSScriptRoot\platform-check.py", "$PSScriptRoot\host-check.py" "$stage\testdata\release"
+    Copy-Item "$PSScriptRoot\platform-check.py", "$PSScriptRoot\host-check.py" "$stage\tests\acceptance"
     $sid = "*" + $user.SID.Value
     & icacls $stage /grant "${sid}:(OI)(CI)RX" | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "Could not grant access to the acceptance fixtures" }
@@ -24,7 +24,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Could not grant access to the temporary workspace" }
 
     $credential = [PSCredential]::new("$env:COMPUTERNAME\$name", $password)
-    $arguments = '"{0}\testdata\release\platform-check.py" "{0}\assistant-sandbox.exe" qemu --browser --standard-user' -f $stage
+    $arguments = '"{0}\tests\acceptance\platform-check.py" "{0}\assistant-sandbox.exe" qemu --browser --standard-user' -f $stage
     $process = Start-Process -FilePath $python -ArgumentList $arguments -Credential $credential `
         -WorkingDirectory $stage -LoadUserProfile -Wait -PassThru `
         -Environment @{ TEMP = "$stage\scratch"; TMP = "$stage\scratch" } `

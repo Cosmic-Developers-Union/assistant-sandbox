@@ -42,7 +42,7 @@ jobs:
         run: |
           $version = & .\assistant-sandbox-windows-amd64.exe --version
           if ($LASTEXITCODE -ne 0 -or $version -ne "assistant-sandbox $env:GITHUB_REF_NAME") { throw "Incorrect Windows release version" }
-          ./testdata/release/windows-standard-user.ps1 .\assistant-sandbox-windows-amd64.exe
+          ./tests/acceptance/windows-standard-user.ps1 .\assistant-sandbox-windows-amd64.exe
 
   release:
     runs-on: ubuntu-latest
@@ -91,7 +91,7 @@ jobs:
       - uses: ./.github/actions/guest-images
       - name: Build release CLIs and SBOM
         shell: bash
-        run: sh testdata/release/build-release.sh dist "${GITHUB_REF_NAME}"
+        run: sh tools/release/build-release.sh dist "${GITHUB_REF_NAME}"
       - uses: actions/download-artifact@v4
         with:
           name: release-windows-amd64
@@ -137,13 +137,13 @@ jobs:
           gh release download "$RELEASE_TAG" -D "$download"
           cmp dist/SHA256SUMS "$download/SHA256SUMS"
           test -s "$download/assistant-sandbox-windows-amd64.exe"
-          sh testdata/release/verify-download.sh "$download" "$RELEASE_TAG"
+          sh tests/acceptance/verify-download.sh "$download" "$RELEASE_TAG"
       - name: Verify downloaded CLI through a real PTY
         run: |
           download="$RUNNER_TEMP/release-download"
-          PATH=/nonexistent /usr/bin/python3 testdata/release/pty-node-check.py \
+          PATH=/nonexistent /usr/bin/python3 tests/acceptance/pty-node-check.py \
             "$download/assistant-sandbox-linux-amd64" "$RUNNER_TEMP/release-pty/guest.log"
-          PATH=/nonexistent /usr/bin/python3 testdata/release/mcp-check.py \
+          PATH=/nonexistent /usr/bin/python3 tests/acceptance/mcp-check.py \
             "$download/assistant-sandbox-linux-amd64"
       - uses: actions/upload-artifact@v4
         if: always()

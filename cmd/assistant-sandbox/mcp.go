@@ -5,7 +5,7 @@ import (
 	"errors"
 	"io"
 
-	sandboxmcp "github.com/Cosmic-Developers-Union/assistant-sandbox/adapters/mcp"
+	mcpserver "github.com/Cosmic-Developers-Union/assistant-sandbox/internal/mcpserver"
 	sandbox "github.com/Cosmic-Developers-Union/assistant-sandbox/sdk/go"
 	"github.com/spf13/pflag"
 )
@@ -43,7 +43,7 @@ func runMCP(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 		if err != nil {
 			return 1, err
 		}
-		if err := sandboxmcp.ServeHost(ctx, *guest, *shell, *desktop, version, stdin, stdout); err != nil {
+		if err := mcpserver.ServeHost(ctx, *guest, *shell, *desktop, version, stdin, stdout); err != nil {
 			return 1, err
 		}
 		return 0, nil
@@ -63,7 +63,7 @@ func runMCP(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 	if err != nil {
 		return 1, err
 	}
-	if err := sandboxmcp.Serve(ctx, runtime, sandbox.Options{
+	if err := mcpserver.Serve(ctx, runtime, sandbox.Options{
 		Directory: *dir, ReadOnly: *readOnly, System: system, Mounts: sdkMounts(volumes),
 		Engine: *engine, MemoryMiB: bytes >> 20,
 		AllowEgress: *egress, Publish: *publish,
