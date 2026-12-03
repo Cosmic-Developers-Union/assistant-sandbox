@@ -83,7 +83,7 @@ jobs:
           path: ${{ runner.temp }}/*.log
 
   windows-build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
@@ -91,11 +91,14 @@ jobs:
         with:
           go-version-file: go.mod
       - uses: ./.github/actions/guest-images
-      - run: |
+      - name: Install the Windows cross compiler
+        run: |
           rustup target add x86_64-pc-windows-gnu
+          sudo sed -i 's|^URIs: .*|URIs: https://archive.ubuntu.com/ubuntu/|' /etc/apt/sources.list.d/ubuntu.sources
           sudo apt-get update
           sudo apt-get install -y gcc-mingw-w64-x86-64-posix
-          make windows
+      - name: Build the Windows executable
+        run: make windows
       - uses: actions/upload-artifact@v4
         with:
           name: assistant-sandbox-windows-amd64
@@ -117,16 +120,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: assistant-sandbox-windows-amd64
-      - shell: pwsh
-        run: |
-          $cli = ".\assistant-sandbox-windows-amd64.exe"
-          $out = & $cli -c 'uname -m' --memory 768m
-          if ($LASTEXITCODE -ne 0 -or $out -ne 'x86_64') { throw "QEMU guest boot failed" }
-          $out = & $cli exec --memory 768m 'printf sdk-ok'
-          if ($LASTEXITCODE -ne 0 -or $out -ne 'sdk-ok') { throw "SDK lifecycle failed" }
-          $out = & $cli nano -c 'echo nano-ok > test; cat test'
-          if ($LASTEXITCODE -ne 0 -or $out -ne 'nano-ok') { throw "Nano failed" }
-          ./tests/acceptance/windows-standard-user.ps1 $cli
+      - name: Verify Windows CLI commands
+        run: python -X utf8 tests/acceptance/windows-cli-check.py ./assistant-sandbox-windows-amd64.exe
+      - name: Verify Windows operation as a standard user
+        run: ./tests/acceptance/windows-standard-user.ps1 ./assistant-sandbox-windows-amd64.exe
       - name: Build and verify Windows native SDK packages
         shell: bash
         run: |
