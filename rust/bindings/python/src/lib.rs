@@ -6,20 +6,33 @@ use std::{
 
 use assistant_sandbox_core as core;
 use pyo3::{
-    create_exception,
-    exceptions::{PyRuntimeError, PyTimeoutError, PyValueError},
+    exceptions::{PyTimeoutError, PyValueError},
     prelude::*,
-    types::PyBytes,
+    types::{PyBytes, PyType},
 };
 
-create_exception!(_native, SandboxError, PyRuntimeError);
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(30);
+
+fn error_class(py: Python<'_>) -> PyResult<Bound<'_, PyType>> {
+    Ok(py
+        .import("assistant_sandbox.runtime")?
+        .getattr("SandboxError")?
+        .cast_into()?)
+}
+
+fn sandbox_error(message: String) -> PyErr {
+    Python::attach(|py| {
+        error_class(py)
+            .map(|class| PyErr::from_type(class, (message,)))
+            .unwrap_or_else(|error| error)
+    })
+}
 
 fn error(error: io::Error) -> PyErr {
     match error.kind() {
         io::ErrorKind::InvalidInput => PyValueError::new_err(error.to_string()),
         io::ErrorKind::TimedOut => PyTimeoutError::new_err(error.to_string()),
-        _ => SandboxError::new_err(error.to_string()),
+        _ => sandbox_error(error.to_string()),
     }
 }
 
@@ -228,7 +241,7 @@ impl Execution {
                     shell_closed,
                 })
             }
-            _ => Err(SandboxError::new_err("unexpected sandbox execution event")),
+            _ => Err(sandbox_error("unexpected sandbox execution event".into())),
         }
     }
 }
@@ -283,7 +296,7 @@ impl Vnc {
 
 #[pymodule]
 fn _native(module: &Bound<'_, PyModule>) -> PyResult<()> {
-    module.add("SandboxError", module.py().get_type::<SandboxError>())?;
+    module.add("SandboxError", error_class(module.py())?)?;
     module.add_function(wrap_pyfunction!(create, module)?)?;
     module.add_function(wrap_pyfunction!(run, module)?)?;
     module.add_class::<Sandbox>()?;

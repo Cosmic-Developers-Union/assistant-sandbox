@@ -1,4 +1,4 @@
-class SandboxError(RuntimeError): ...
+from .runtime import SandboxError as SandboxError
 
 class Execution:
     @property

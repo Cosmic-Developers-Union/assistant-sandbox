@@ -98,7 +98,8 @@ jobs:
           sha=$(git rev-parse HEAD)
           deadline=$(( $(date +%s) + 3600 ))
           while :; do
-            runs=$(gh api "repos/$GH_REPO/actions/workflows/test.yml/runs?head_sha=$sha" --jq '[.workflow_runs[] | select(.event != "pull_request")] | sort_by(.created_at) | last')
+            runs=$(gh api "repos/$GH_REPO/actions/workflows/test.yml/runs?head_sha=$sha" |
+              jq -c --arg tag "$GITHUB_REF_NAME" '[.workflow_runs[] | select(.event == "push" and .head_branch == $tag)] | sort_by(.created_at) | last')
             status=$(printf '%s' "$runs" | jq -r '.status // "missing"')
             conclusion=$(printf '%s' "$runs" | jq -r '.conclusion // "pending"')
             if [ "$status" = completed ]; then

@@ -6,12 +6,16 @@ from dataclasses import asdict, dataclass
 import json
 from os import PathLike
 from pathlib import Path
-from typing import Iterator, TypedDict
+from typing import TYPE_CHECKING, Iterator, Protocol, TypedDict, runtime_checkable
 
-from . import _native
 from ._contract import Options
 
-SandboxError = _native.SandboxError
+if TYPE_CHECKING:
+    from . import _native
+
+
+class SandboxError(RuntimeError):
+    pass
 
 
 @dataclass
@@ -74,6 +78,8 @@ class Runtime:
         self.bundle = Path(bundle).resolve(strict=True)
 
     def create(self, options: Options | None = None) -> Sandbox:
+        from . import _native
+
         return Sandbox(_native.create(str(self.bundle), _launch(options or Options())))
 
     open = create
@@ -81,6 +87,8 @@ class Runtime:
     def run(
         self, script: str | None = None, options: Options | None = None, *, input: bytes = b"",
     ) -> Completed:
+        from . import _native
+
         options = options or Options()
         configuration = _launch(options, mode=options.mode or "command", script=(options.script or "") if script is None else script)
         return Completed(*_native.run(str(self.bundle), configuration, input))
@@ -158,7 +166,11 @@ class DesktopAction(_RequiredAction, total=False):
     scroll_y: int
 
 
-Vnc = _native.Vnc
+@runtime_checkable
+class Vnc(Protocol):
+    def read(self, timeout: float = 30.0) -> bytes: ...
+    def write(self, data: bytes) -> None: ...
+    def close(self) -> None: ...
 
 
 class Desktop:
