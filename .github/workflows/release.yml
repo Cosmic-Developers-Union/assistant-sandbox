@@ -21,7 +21,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y gcc-mingw-w64-x86-64-posix
           make windows VERSION="${GITHUB_REF_NAME}"
-          tar -czf dist/assistant-sandbox-go-windows-amd64.tar.gz \
+          tar -czf dist/assistant-sandbox-go-windows-amd64.tar.gz LICENSE \
             -C rust/target/x86_64-pc-windows-gnu/release libassistant_sandbox_go.a
       - uses: actions/upload-artifact@v4
         with:

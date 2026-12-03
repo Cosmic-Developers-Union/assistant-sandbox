@@ -90,3 +90,12 @@ Rust 核心持有 `Sandbox`、`ShellSession` 和 `Execution`，并负责客体�
 目标客体为 Linux + glibc，架构为 amd64 和 arm64。Debian 是默认 rootfs。宿主目标为 Linux、Windows、macOS 和 Android。运行支持及实现状态见 [平台矩阵](docs/release/platform-matrix.md)。
 
 发行版选择与宿主执行后端属于两项能力。其他 rootfs 的接入以同架构 Linux + glibc 的启动契约为基础。参见 [平台和文件布局](docs/adr/linux-guest-platform.md) 与 [Debian 镜像构建](docs/runtime/amd64-rootfs.md)。
+
+## 许可
+
+Assistant Sandbox 的自有代码采用双重许可。
+
+- 社区使用采用 PolyForm Noncommercial 1.0.0，以 [LICENSE](LICENSE) 的完整条款为准。
+- 商业使用需要与项目权利人另行签署商业授权协议。商业授权请联系项目维护者。
+
+第三方组件按各自的许可分发，详见 [第三方来源与许可](THIRD_PARTY.md)。

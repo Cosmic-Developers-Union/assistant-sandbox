@@ -17,7 +17,8 @@ make build GOOS=linux GOARCH=amd64 VERSION="$version" CLI_OUTPUT="$binary"
 core_dir=rust/target/x86_64-unknown-linux-gnu/release
 python3 tools/pack-bundle.py "$staging/assistant-sandbox-core-linux-amd64.bundle" \
     "$core_dir/assistant-sandbox-guest-agent"
-tar -czf "$staging/assistant-sandbox-go-linux-amd64.tar.gz" -C "$core_dir" libassistant_sandbox_go.a
+cp LICENSE "$staging/LICENSE"
+tar -czf "$staging/assistant-sandbox-go-linux-amd64.tar.gz" LICENSE -C "$core_dir" libassistant_sandbox_go.a
 make sdk-packages SDK_OUTPUT="$staging" SDK_PYTHON="${SANDBOX_PACKAGING_PYTHON:-python3}"
 go version -m "$binary" > "$staging/SBOM.txt"
 {
@@ -28,6 +29,6 @@ go version -m "$binary" > "$staging/SBOM.txt"
 (
   cd "$staging"
   sha256sum assistant-sandbox-linux-amd64 assistant-sandbox-core-linux-amd64.bundle \
-      assistant_sandbox-*.whl assistant-sandbox-*.tgz assistant-sandbox-go-linux-amd64.tar.gz SBOM.txt > SHA256SUMS
+      assistant_sandbox-*.whl assistant-sandbox-*.tgz assistant-sandbox-go-linux-amd64.tar.gz LICENSE SBOM.txt > SHA256SUMS
 )
 mv -- "$staging"/* "$output/"

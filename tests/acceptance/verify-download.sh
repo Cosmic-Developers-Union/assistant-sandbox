@@ -16,6 +16,7 @@ for asset in \
   assistant-sandbox-go-linux-amd64.tar.gz \
   assistant_sandbox-*.whl \
   assistant-sandbox-*.tgz \
+  LICENSE \
   SBOM.txt \
   SHA256SUMS; do
   test -s "$asset"

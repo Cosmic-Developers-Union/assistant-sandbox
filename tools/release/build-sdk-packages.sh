@@ -42,6 +42,7 @@ if [ "$npm_version" != "$sdk_version" ]; then
     exit 1
 fi
 
+cmp LICENSE sdk/python/LICENSE
 stage=$(mktemp -d "$output/.sdk.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 MATURIN_PEP517_ARGS="$wheel_args" "$python" -m pip wheel --no-deps --wheel-dir "$stage" ./sdk/python
@@ -49,6 +50,7 @@ MATURIN_PEP517_ARGS="$wheel_args" "$python" -m pip wheel --no-deps --wheel-dir "
 npm ci --prefix sdk/typescript --ignore-scripts --no-audit --no-fund
 rm -rf sdk/typescript/dist
 npm run build --prefix sdk/typescript
+cp LICENSE sdk/typescript/dist/LICENSE
 mkdir -p sdk/typescript/dist/native
 cp "rust/target/$target/release/$addon" "sdk/typescript/dist/native/$platform.node"
 # Include the native target in the tarball name since npm uses only name/version.
