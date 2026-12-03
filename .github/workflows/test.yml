@@ -94,6 +94,7 @@ jobs:
       - name: Install the Windows cross compiler
         run: |
           rustup target add x86_64-pc-windows-gnu
+          sudo sed -i 's|^URIs: .*|URIs: https://archive.ubuntu.com/ubuntu/|' /etc/apt/sources.list.d/ubuntu.sources
           sudo apt-get update
           sudo apt-get install -y gcc-mingw-w64-x86-64-posix
       - name: Build the Windows executable
