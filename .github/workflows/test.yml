@@ -117,16 +117,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: assistant-sandbox-windows-amd64
-      - shell: pwsh
-        run: |
-          $cli = ".\assistant-sandbox-windows-amd64.exe"
-          $out = & $cli -c 'uname -m' --memory 768m
-          if ($LASTEXITCODE -ne 0 -or $out -ne 'x86_64') { throw "QEMU guest boot failed" }
-          $out = & $cli exec --memory 768m 'printf sdk-ok'
-          if ($LASTEXITCODE -ne 0 -or $out -ne 'sdk-ok') { throw "SDK lifecycle failed" }
-          $out = & $cli nano -c 'echo nano-ok > test; cat test'
-          if ($LASTEXITCODE -ne 0 -or $out -ne 'nano-ok') { throw "Nano failed" }
-          ./tests/acceptance/windows-standard-user.ps1 $cli
+      - name: Verify Windows CLI commands
+        run: python -X utf8 tests/acceptance/windows-cli-check.py ./assistant-sandbox-windows-amd64.exe
+      - name: Verify Windows operation as a standard user
+        run: ./tests/acceptance/windows-standard-user.ps1 ./assistant-sandbox-windows-amd64.exe
       - name: Build and verify Windows native SDK packages
         shell: bash
         run: |

@@ -30,6 +30,17 @@ pub(super) fn run(
         stop,
     } = console;
     let mut host_diagnostics = diagnostics.try_clone()?;
+    let started = Instant::now();
+    let mut trace = |message: &str| {
+        if launch.debug {
+            let _ = writeln!(
+                host_diagnostics,
+                "debug: qemu +{:.3}s {message}",
+                started.elapsed().as_secs_f64()
+            );
+        }
+    };
+    trace("preparing guest assets");
     let workspace = launch
         .directory
         .as_deref()
@@ -43,6 +54,7 @@ pub(super) fn run(
     let share_token = workspace.as_ref().map(|_| token()).transpose()?;
     let network_token = network.as_ref().map(|_| token()).transpose()?;
     let program = executable(assets, path)?;
+    trace("QEMU executable ready");
     fs::write(
         path.join("bzImage"),
         assets.unpack("qemu_kernel", 32 << 20)?,
@@ -50,6 +62,7 @@ pub(super) fn run(
     // Each VM receives its own immutable base and write layer. QEMU opens the
     // base image read-only and uses its own locking for persistent QCOW2 files.
     assets.copy_root(File::create(path.join("root.qcow2"))?)?;
+    trace("root image ready");
     let system = launch
         .system
         .clone()
@@ -138,7 +151,9 @@ pub(super) fn run(
     for (index, disk) in disks.iter().enumerate() {
         attach_disk(&mut command, disk, index, index == 0);
     }
+    trace("starting QEMU");
     let mut child = Machine::spawn(command)?;
+    trace("QEMU started");
     let qemu_log = child.0.stderr.take().unwrap();
     let qemu_log = thread::spawn(move || collect_log(qemu_log));
     let mut kernel_log_worker = None;
@@ -174,6 +189,7 @@ pub(super) fn run(
                 .map(|channel| channel.connect(&mut child.0, until, &stop))
                 .transpose()?
         };
+        trace("guest channels connected");
         thread::spawn(|| archive::serve(apt));
         let output = thread::spawn(|| copy_output(stdout, host_output));
         let diagnostics = thread::spawn(|| copy_output(stderr, diagnostics));
@@ -185,6 +201,7 @@ pub(super) fn run(
             if line(&mut control, &mut child.0, Some(until), &stop)? != "READY" {
                 return Err(io::Error::other("QEMU guest did not become ready"));
             }
+            trace("guest ready");
             if let Some(mut input) = input {
                 thread::spawn(move || {
                     if terminal {
@@ -200,6 +217,7 @@ pub(super) fn run(
                 .strip_prefix("EXIT ")
                 .and_then(|code| code.parse::<u8>().ok())
                 .ok_or_else(|| io::Error::other("invalid QEMU guest exit status"))?;
+            trace("guest reported exit");
             let deadline = Instant::now() + Duration::from_secs(5);
             while child.0.try_wait()?.is_none()
                 && Instant::now() < deadline
@@ -210,6 +228,7 @@ pub(super) fn run(
             Ok(i32::from(code))
         })();
         child.stop();
+        trace("QEMU stopped");
         for worker in [output, diagnostics] {
             let result = worker
                 .join()
@@ -221,6 +240,7 @@ pub(super) fn run(
         outcome
     })();
     child.stop();
+    trace("collecting QEMU diagnostics");
     let qemu_log = qemu_log.join().unwrap_or_default();
     let kernel_log =
         kernel_log_worker.map_or_else(Vec::new, |worker| worker.join().unwrap_or_default());
