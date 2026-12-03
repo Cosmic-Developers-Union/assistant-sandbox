@@ -29,6 +29,11 @@ def check(binary, arguments, expected):
 
 if __name__ == "__main__":
     binary = Path(sys.argv[1]).resolve(strict=True)
-    check(binary, ["--debug", "-c", "uname -m", "--memory", "768m"], b"x86_64")
+    probe = (
+        "printf 'debug: command entered\\n' >/dev/console; "
+        "uname -m; code=$?; "
+        "printf 'debug: uname returned %s\\n' \"$code\" >/dev/console; exit \"$code\""
+    )
+    check(binary, ["--debug", "-c", probe, "--memory", "768m"], b"x86_64")
     check(binary, ["exec", "--memory", "768m", "printf sdk-ok"], b"sdk-ok")
     check(binary, ["nano", "-c", "echo nano-ok > test; cat test"], b"nano-ok")

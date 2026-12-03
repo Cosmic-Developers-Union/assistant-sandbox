@@ -30,6 +30,10 @@ pub(super) fn run(
         stop,
     } = console;
     let mut host_diagnostics = diagnostics.try_clone()?;
+    let kernel_diagnostics = launch
+        .debug
+        .then(|| host_diagnostics.try_clone())
+        .transpose()?;
     let started = Instant::now();
     let mut trace = |message: &str| {
         if launch.debug {
@@ -160,7 +164,14 @@ pub(super) fn run(
     let result = (|| {
         let until = Instant::now() + BOOT_TIMEOUT;
         let kernel_log = kernel_log.connect(&mut child.0, until, &stop)?;
-        kernel_log_worker = Some(thread::spawn(move || collect_log(kernel_log)));
+        kernel_log_worker = Some(thread::spawn(move || {
+            if let Some(output) = kernel_diagnostics {
+                let _ = copy_output(kernel_log, output);
+                Vec::new()
+            } else {
+                collect_log(kernel_log)
+            }
+        }));
         let stdout = stdout.connect(&mut child.0, until, &stop)?;
         let stderr = stderr.connect(&mut child.0, until, &stop)?;
         let mut control = BufReader::new(control.connect(&mut child.0, until, &stop)?);

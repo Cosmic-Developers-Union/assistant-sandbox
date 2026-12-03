@@ -262,13 +262,24 @@ fn session(
         script.push_str("export DISPLAY=:0 MOZ_DISABLE_CONTENT_SANDBOX=1 MOZ_DISABLE_RDD_SANDBOX=1 MOZ_DISABLE_GPU_SANDBOX=1\n");
     }
     script.push_str("set +e\n");
+    let trace_guest = launch.debug && matches!(machine, Machine::Qemu { .. });
+    if trace_guest {
+        script.push_str("printf 'debug: guest starting shell\\n' >/dev/console\n");
+    }
     match launch.mode {
         Mode::Terminal => writeln!(script, "bb setsid -c {shell} -i <>{tty} >&0 2>&0").unwrap(),
         Mode::Command => writeln!(script, "{shell}{flags} -c {} </dev/null >\"$output\" 2>\"$diagnostic\"", quote(&launch.script)).unwrap(),
         Mode::Script => writeln!(script, "{input}{shell}{flags} -s{source} >\"$output\" 2>\"$diagnostic\"").unwrap(),
         Mode::Exec => writeln!(script, "{input}dbus-run-session -- /run/assistant-sandbox/agent{source} >\"$output\" 2>\"$diagnostic\"").unwrap(),
     }
-    script.push_str("code=$?\nbb sync\n");
+    script.push_str("code=$?\n");
+    if trace_guest {
+        script.push_str("printf 'debug: guest shell returned %s\\n' \"$code\" >/dev/console\n");
+    }
+    script.push_str("bb sync\n");
+    if trace_guest {
+        script.push_str("printf 'debug: guest disks synced\\n' >/dev/console\n");
+    }
     match machine {
         #[cfg(target_os = "linux")]
         Machine::Uml => script.push_str("printf '%s\\n' \"$code\" >/proc/exitcode\n"),
