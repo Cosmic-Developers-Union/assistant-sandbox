@@ -12,6 +12,11 @@
 
 `make release` 构建 Linux amd64 CLI、客体镜像、Go 静态库、PyO3 wheel 和 Node-API npm 包，并生成 SHA256 与依赖清单。标签工作流构建 Windows amd64 CLI 和对应的原生 SDK，验证标准用户启动、Shell 和桌面后上传草稿。发布工作流从草稿重新下载文件并核对摘要与架构。Linux 下载文件还会运行 Bash、Node 和 MCP 验收。
 
+标签发布验收完成后，GitHub Actions 会把两种 Python wheel 上传到 PyPI，并把两端 Node-API 模块装进同一个 npm 包。Linux 构建工具需要 Zig 和 cargo-zigbuild，Python wheel 使用 `manylinux_2_28_x86_64`。
+
+PyPI 的 Publishing 设置需授权 GitHub 仓库 `Cosmic-Developers-Union/assistant-sandbox`、`release.yml` 和环境 `pypi`。首次发布前使用 Pending Publisher。npm 的 Trusted Publisher 使用同一仓库和工作流，指定环境 `npm` 并允许直接发布。首次注册 npm 包时，可以用环境 `npm` 的 `NPM_TOKEN` 提供账号发布权限，或通过 npm 账号发布 GitHub Release 中已经验收的同一份 tarball。配置 Trusted Publisher 后即可删除首次注册用的密钥。 [PyPI 首次发布](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/) [npm Trusted Publishing](https://docs.npmjs.com/trusted-publishers/)
+
+
 Windows 工作区使用 NTFS 权限和大小写规则。需要 Linux 符号链接或完整的 Unix 文件权限时，可以用 QCOW2 作为工作区。
 
 RISC-V 执行器已退役。旧快照格式由 UML 路线提供一次性数据导入。Nano 的 Bash 兼容解释器和虚拟文件系统可编译为浏览器 WebAssembly。

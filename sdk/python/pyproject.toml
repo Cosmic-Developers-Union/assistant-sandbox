@@ -10,6 +10,10 @@ description = "Python SDK for the Assistant Sandbox Rust runtime"
 readme = "README.md"
 license = "AGPL-3.0-or-later"
 
+[project.urls]
+Repository = "https://github.com/Cosmic-Developers-Union/assistant-sandbox"
+Releases = "https://github.com/Cosmic-Developers-Union/assistant-sandbox/releases"
+
 [tool.maturin]
 manifest-path = "../../rust/bindings/python/Cargo.toml"
 python-source = "src"

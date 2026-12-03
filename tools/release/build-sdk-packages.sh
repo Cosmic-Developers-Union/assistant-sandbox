@@ -13,12 +13,18 @@ esac
 case "$(uname -s)" in
     Linux)
         target=x86_64-unknown-linux-gnu
+        cargo_build=zigbuild
+        cargo_target=$target.2.28
+        wheel_args="--locked --zig --compatibility manylinux_2_28 --target $target"
         addon=libassistant_sandbox_node.so
         platform=linux-x64
         repository=$(pwd)
         ;;
     MINGW*|MSYS*|CYGWIN*)
         target=x86_64-pc-windows-msvc
+        cargo_build=build
+        cargo_target=$target
+        wheel_args=--locked
         addon=assistant_sandbox_node.dll
         platform=win32-x64
         repository=$(pwd -W)
@@ -38,12 +44,13 @@ fi
 
 stage=$(mktemp -d "$output/.sdk.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
-MATURIN_PEP517_ARGS=--locked "$python" -m pip wheel --no-deps --wheel-dir "$stage" ./sdk/python
-"${CARGO:-cargo}" build --release --locked --manifest-path rust/Cargo.toml --target "$target" -p assistant-sandbox-node
+MATURIN_PEP517_ARGS="$wheel_args" "$python" -m pip wheel --no-deps --wheel-dir "$stage" ./sdk/python
+"${CARGO:-cargo}" "$cargo_build" --release --locked --manifest-path rust/Cargo.toml --target "$cargo_target" -p assistant-sandbox-node
 npm ci --prefix sdk/typescript --ignore-scripts --no-audit --no-fund
 rm -rf sdk/typescript/dist
 npm run build --prefix sdk/typescript
-cp "rust/target/$target/release/$addon" sdk/typescript/dist/assistant_sandbox.node
+mkdir -p sdk/typescript/dist/native
+cp "rust/target/$target/release/$addon" "sdk/typescript/dist/native/$platform.node"
 # Include the native target in the tarball name since npm uses only name/version.
 npm pack ./sdk/typescript --pack-destination "$stage" --ignore-scripts
 for package in "$stage"/*.tgz; do

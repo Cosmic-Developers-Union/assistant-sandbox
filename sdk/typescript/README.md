@@ -1,15 +1,15 @@
 # TypeScript SDK
 
-TypeScript SDK 在 Node.js 22 及以上版本加载 Node-API 原生模块。使用与你的宿主平台匹配的发布 tarball，例如 Linux amd64。
-
 ```sh
-npm install ./assistant-sandbox-0.2.0-linux-x64.tgz
+npm install assistant-sandbox
 ```
 
-在源码仓库中运行 `make build` 和 `make sdk-packages` 后，可以运行[示例](examples/shell.ts)。
+npm 包内含 Linux amd64 和 Windows amd64 的 Node-API 模块。需要 Node.js 22 或更新版本。
+
+[示例](examples/shell.ts) 在同一个 Bash 中执行两次命令，输出 `hello from /tmp`。从 [GitHub Releases](https://github.com/Cosmic-Developers-Union/assistant-sandbox/releases) 下载客体镜像后运行示例。
 
 ```sh
-node sdk/typescript/examples/shell.ts ./assistant-sandbox
+node sdk/typescript/examples/shell.ts ./assistant-sandbox-core-linux-amd64.bundle
 ```
 
-示例输出 `hello from /tmp`。Linux 也可以传入发布的 `assistant-sandbox-core-linux-amd64.bundle`。
+Windows amd64 可传入下载的 `assistant-sandbox-windows-amd64.exe` 读取内嵌镜像。从源码开发时，使用 `make sdk-packages` 构建本机 npm 包。

@@ -66,7 +66,11 @@ const require = createRequire(import.meta.url);
 let binding: NativeBinding | undefined;
 
 function native(): NativeBinding {
-  return binding ??= require("./assistant_sandbox.node") as NativeBinding;
+  const target = `${process.platform}-${process.arch}`;
+  if (target !== "linux-x64" && target !== "win32-x64") {
+    throw new Error(`The Assistant Sandbox native runtime is unavailable on ${target}`);
+  }
+  return binding ??= require(`./native/${target}.node`) as NativeBinding;
 }
 
 function execOptions(options: ExecOptions): [number | undefined, number] {

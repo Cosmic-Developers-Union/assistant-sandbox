@@ -2,6 +2,7 @@ name: Test
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 permissions:
@@ -36,6 +37,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
+      - run: python -m pip install ziglang==0.15.2 cargo-zigbuild==0.24.1
       - run: make test-sdks
       - name: Verify the bundled guest from a real PTY
         run: |

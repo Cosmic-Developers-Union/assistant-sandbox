@@ -3,6 +3,11 @@
   "version": "0.2.0",
   "description": "Node.js SDK for the Assistant Sandbox Rust runtime",
   "license": "AGPL-3.0-or-later",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Cosmic-Developers-Union/assistant-sandbox.git",
+    "directory": "sdk/typescript"
+  },
   "type": "module",
   "exports": {
     ".": {

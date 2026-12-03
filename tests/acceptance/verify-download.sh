@@ -33,6 +33,9 @@ if [ -f assistant-sandbox-windows-amd64.exe ]; then
   tar -tzf assistant-sandbox-go-windows-amd64.tar.gz | grep -x libassistant_sandbox_go.a
   grep -F '  assistant-sandbox-windows-amd64.exe' SHA256SUMS >/dev/null
   file assistant-sandbox-windows-amd64.exe | grep -E 'PE32\+ executable.*x86-64'
+  sdk_version=${version#v}
+  tar -tzf "assistant-sandbox-$sdk_version.tgz" | grep -x 'package/dist/native/linux-x64.node'
+  tar -tzf "assistant-sandbox-$sdk_version.tgz" | grep -x 'package/dist/native/win32-x64.node'
 fi
 
 chmod a+x assistant-sandbox-linux-amd64

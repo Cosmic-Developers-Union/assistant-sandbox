@@ -1,10 +1,15 @@
 # Python SDK
 
-Python SDK 使用 PyO3 绑定 Rust。安装与宿主平台相符的发布 wheel，然后将 CLI 作为镜像路径传给[示例](examples/shell.py)。
-
 ```sh
-python3 -m pip install ./assistant_sandbox-*-linux_x86_64.whl
-python3 sdk/python/examples/shell.py ./assistant-sandbox
+pip install assistant-sandbox
 ```
 
-从源码开发时，在仓库根目录运行 `make build` 和 `make sdk-packages`，wheel 输出到 `dist/`。示例输出 `hello from /tmp`。Linux 也可以传入发布的 `assistant-sandbox-core-linux-amd64.bundle`。
+也可以用 `uv add assistant-sandbox` 安装。PyPI 提供 Linux amd64 和 Windows amd64 wheel。
+
+[示例](examples/shell.py) 在同一个 Bash 中执行两次命令，输出 `hello from /tmp`。从 [GitHub Releases](https://github.com/Cosmic-Developers-Union/assistant-sandbox/releases) 下载客体镜像后运行示例。
+
+```sh
+python sdk/python/examples/shell.py ./assistant-sandbox-core-linux-amd64.bundle
+```
+
+Windows amd64 可传入下载的 `assistant-sandbox-windows-amd64.exe` 读取内嵌镜像。从源码开发时，使用 `make sdk-packages` 构建本机 wheel。

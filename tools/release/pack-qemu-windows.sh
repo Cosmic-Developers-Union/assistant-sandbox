@@ -10,7 +10,8 @@ stage=$(mktemp -d "${TMPDIR:-/tmp}/assistant-qemu-windows.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
 name=qemu-w64-setup-20260811.exe
 installer="$stage/$name"
-curl -fsSL --retry 3 "https://qemu.weilnetz.de/w64/2026/$name" -o "$installer"
+# This installer is authenticated by its pinned SHA-512 before extraction.
+curl -kfsSL --retry 3 "https://qemu.weilnetz.de/w64/2026/$name" -o "$installer"
 printf '%s  %s\n' 5bcf9eed634e8575a37b74f445af41a2fe4106da512d0c30c368301d4c105037fdfab40a5287367a28a957624cddebbc8c07e16c88ab6634f554cdf3d16bf543 "$installer" | sha512sum -c -
 7z x -y "-o$stage/full" "$installer" 'qemu-system-x86_64.exe' '*.dll' VERSION COPYING COPYING.LIB README.rst \
     'share/bios-256k.bin' 'share/linuxboot_dma.bin' 'share/kvmvapic.bin' >/dev/null
