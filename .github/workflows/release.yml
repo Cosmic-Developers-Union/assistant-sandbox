@@ -138,6 +138,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: release
     environment: npm
+    timeout-minutes: 15
     permissions:
       id-token: write
     steps:
@@ -150,8 +151,7 @@ jobs:
           name: verified-sdk
           path: verified-sdk
       - name: Publish the Linux npm package
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        shell: bash
         run: |
           version=${GITHUB_REF_NAME#v}
           dist_tag=latest
@@ -160,17 +160,26 @@ jobs:
           registry_url="https://registry.npmjs.org/assistant-sandbox/$version"
           metadata=$(mktemp)
           trap 'rm -f "$metadata"' EXIT
-          response=$(curl --silent --show-error --retry 3 --output "$metadata" --write-out '%{http_code}' "$registry_url")
-          case "$response" in
-            200)
-              expected="sha512-$(openssl dgst -sha512 -binary "$package" | openssl base64 -A)"
-              jq -e --arg expected "$expected" '.dist.integrity == $expected' "$metadata" >/dev/null
-              ;;
-            404)
-              npm publish "$package" --access public --tag "$dist_tag" --ignore-scripts
-              ;;
-            *)
-              echo "npm registry metadata returned HTTP $response" >&2
-              exit 1
-              ;;
-          esac
+          expected="sha512-$(openssl dgst -sha512 -binary "$package" | openssl base64 -A)"
+          for attempt in {1..40}; do
+            response=$(curl --silent --show-error --max-time 20 --retry 3 --retry-max-time 30 \
+              --output "$metadata" --write-out '%{http_code}' "$registry_url")
+            case "$response" in
+              200)
+                jq -e --arg expected "$expected" '.dist.integrity == $expected' "$metadata" >/dev/null
+                exit 0
+                ;;
+              404)
+                if [ "$attempt" -eq 1 ]; then
+                  npm publish "$package" --access public --tag "$dist_tag" --ignore-scripts
+                fi
+                ;;
+              *)
+                echo "npm registry metadata returned HTTP $response" >&2
+                exit 1
+                ;;
+            esac
+            sleep 15
+          done
+          echo "npm has not made assistant-sandbox@$version available for installation" >&2
+          exit 1
