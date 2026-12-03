@@ -53,10 +53,5 @@ npm run build --prefix sdk/typescript
 cp LICENSE sdk/typescript/dist/LICENSE
 mkdir -p sdk/typescript/dist/native
 cp "rust/target/$target/release/$addon" "sdk/typescript/dist/native/$platform.node"
-# Include the native target in the tarball name since npm uses only name/version.
 npm pack ./sdk/typescript --pack-destination "$stage" --ignore-scripts
-for package in "$stage"/*.tgz; do
-    name=$(basename "$package" .tgz)
-    mv -- "$package" "$output/$name-$platform.tgz"
-done
-mv -- "$stage"/*.whl "$output/"
+mv -- "$stage"/*.whl "$stage"/*.tgz "$output/"

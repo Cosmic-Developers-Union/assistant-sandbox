@@ -48,7 +48,7 @@ Rust 核心持有 `Sandbox`、`ShellSession` 和 `Execution`，并负责客体�
 
 三个示例都在同一个 Bash 中执行两次命令。第一次设置目录和变量，第二次打印 `hello from /tmp`。
 
-`0.2.0` 是首个直接绑定版本。`make release` 生成 Linux amd64 CLI、客体镜像、Go 静态库、Python wheel 和 npm 包。标签工作流使用相同版本构建 Windows amd64 的 CLI 及原生 SDK。
+`0.2.0` 是首个直接绑定版本。`make release` 生成 Linux amd64 CLI、客体镜像、Go 静态库、Python wheel 和 npm 包。首版标签发布将 Linux amd64 的 Python 和 TypeScript SDK 上架 PyPI 和 npm。Windows amd64 通过独立 CI 验收。
 
 连续 Bash 会话可通过 Go 的 `OpenShell`、Python 的 `open_shell` 或 TypeScript 的 `openShell` 打开。会话内多次执行共享目录、变量和函数。三个 SDK 均可在同一 sandbox 上操作桌面并获取截图。
 

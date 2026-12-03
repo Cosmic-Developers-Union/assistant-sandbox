@@ -4,7 +4,7 @@
 npm install assistant-sandbox
 ```
 
-npm 包内含 Linux amd64 和 Windows amd64 的 Node-API 模块。需要 Node.js 22 或更新版本。
+首版 npm 发行包提供 Linux amd64 的 Node-API 模块。Windows amd64 仍在验收。需要 Node.js 22 或更新版本。
 
 [示例](examples/shell.ts) 在同一个 Bash 中执行两次命令，输出 `hello from /tmp`。从 [GitHub Releases](https://github.com/Cosmic-Developers-Union/assistant-sandbox/releases) 下载客体镜像后运行示例。
 

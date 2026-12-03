@@ -4,7 +4,7 @@
 pip install assistant-sandbox
 ```
 
-也可以用 `uv add assistant-sandbox` 安装。PyPI 提供 Linux amd64 和 Windows amd64 wheel。
+也可以用 `uv add assistant-sandbox` 安装。首版 PyPI 发行包提供 Linux amd64 wheel。Windows amd64 仍在验收。
 
 [示例](examples/shell.py) 在同一个 Bash 中执行两次命令，输出 `hello from /tmp`。从 [GitHub Releases](https://github.com/Cosmic-Developers-Union/assistant-sandbox/releases) 下载客体镜像后运行示例。
 
