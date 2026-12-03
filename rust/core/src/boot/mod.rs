@@ -150,6 +150,7 @@ fn session(
     mounts: &[(&str, &str)],
     migration: bool,
 ) -> String {
+    let qemu = matches!(machine, Machine::Qemu { .. });
     let shell = match launch.shell {
         Shell::Bash => "/bin/bash",
         Shell::Sh => "/bin/sh",
@@ -236,9 +237,7 @@ fn session(
             script.push_str("bb stty -F /dev/tty1 -opost\nbb stty -F /dev/tty2 -opost\n");
         }
     }
-    let input = if matches!(machine, Machine::Qemu { .. })
-        && !matches!(launch.mode, Mode::Terminal | Mode::Command)
-    {
+    let input = if qemu && !matches!(launch.mode, Mode::Terminal | Mode::Command) {
         script.push_str("exec 6</dev/assistant-input\n");
         "/run/assistant-sandbox/agent --input <&6 | "
     } else {
@@ -249,7 +248,13 @@ fn session(
     } else {
         ""
     };
-    writeln!(script, "cd {WORKSPACE}\nprintf 'READY\\n' >\"$control\"").unwrap();
+    writeln!(script, "cd {WORKSPACE}").unwrap();
+    if qemu {
+        // Keep the virtio control port open until the guest reports its exit.
+        script.push_str("exec 5<>\"$control\"\nprintf 'READY\\n' >&5\n");
+    } else {
+        script.push_str("printf 'READY\\n' >\"$control\"\n");
+    }
     if migration {
         script.push_str("IFS= read -r activation <\"$control\"\n[ \"$activation\" = COMMITTED ]\n");
     }
@@ -262,15 +267,21 @@ fn session(
         script.push_str("export DISPLAY=:0 MOZ_DISABLE_CONTENT_SANDBOX=1 MOZ_DISABLE_RDD_SANDBOX=1 MOZ_DISABLE_GPU_SANDBOX=1\n");
     }
     script.push_str("set +e\n");
-    let trace_guest = launch.debug && matches!(machine, Machine::Qemu { .. });
+    let trace_guest = launch.debug && qemu;
     if trace_guest {
         script.push_str("printf 'debug: guest starting shell\\n' >/dev/console\n");
+    }
+    if qemu {
+        script.push_str("{\n");
     }
     match launch.mode {
         Mode::Terminal => writeln!(script, "bb setsid -c {shell} -i <>{tty} >&0 2>&0").unwrap(),
         Mode::Command => writeln!(script, "{shell}{flags} -c {} </dev/null >\"$output\" 2>\"$diagnostic\"", quote(&launch.script)).unwrap(),
         Mode::Script => writeln!(script, "{input}{shell}{flags} -s{source} >\"$output\" 2>\"$diagnostic\"").unwrap(),
         Mode::Exec => writeln!(script, "{input}dbus-run-session -- /run/assistant-sandbox/agent{source} >\"$output\" 2>\"$diagnostic\"").unwrap(),
+    }
+    if qemu {
+        script.push_str("} 5>&-\n");
     }
     script.push_str("code=$?\n");
     if trace_guest {
@@ -283,7 +294,7 @@ fn session(
     match machine {
         #[cfg(target_os = "linux")]
         Machine::Uml => script.push_str("printf '%s\\n' \"$code\" >/proc/exitcode\n"),
-        Machine::Qemu { .. } => script.push_str("printf 'EXIT %s\\n' \"$code\" >\"$control\"\n"),
+        Machine::Qemu { .. } => script.push_str("printf 'EXIT %s\\n' \"$code\" >&5\n"),
     }
     script.push_str("bb poweroff -f\n");
     script

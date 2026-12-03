@@ -34,6 +34,10 @@ pub(super) fn run(
         .debug
         .then(|| host_diagnostics.try_clone())
         .transpose()?;
+    let qemu_diagnostics = launch
+        .debug
+        .then(|| host_diagnostics.try_clone())
+        .transpose()?;
     let started = Instant::now();
     let mut trace = |message: &str| {
         if launch.debug {
@@ -132,6 +136,14 @@ pub(super) fn run(
     if let Some(firmware) = firmware_path(&program) {
         command.arg("-L").arg(firmware);
     }
+    if cfg!(windows) && launch.debug {
+        command.args([
+            "-trace",
+            "enable=virtio_serial_handle_control_message*",
+            "-trace",
+            "enable=virtio_console_flush_buf",
+        ]);
+    }
     let stdout = Channel::add(&mut command, "output", terminal)?;
     if !terminal {
         command.args(["-serial", "null"]);
@@ -159,7 +171,14 @@ pub(super) fn run(
     let mut child = Machine::spawn(command)?;
     trace("QEMU started");
     let qemu_log = child.0.stderr.take().unwrap();
-    let qemu_log = thread::spawn(move || collect_log(qemu_log));
+    let qemu_log = thread::spawn(move || {
+        if let Some(output) = qemu_diagnostics {
+            let _ = copy_output(qemu_log, output);
+            Vec::new()
+        } else {
+            collect_log(qemu_log)
+        }
+    });
     let mut kernel_log_worker = None;
     let result = (|| {
         let until = Instant::now() + BOOT_TIMEOUT;
