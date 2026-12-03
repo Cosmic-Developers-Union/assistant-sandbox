@@ -269,7 +269,10 @@ fn session(
     script.push_str("set +e\n");
     let trace_guest = launch.debug && qemu;
     if trace_guest {
-        script.push_str("printf 'debug: guest starting shell\\n' >/dev/console\n");
+        script.push_str("printf 'TRACE shell starting\\n' >&5\n");
+        if launch.mode == Mode::Command {
+            script.push_str(include_str!("qemu-command-diagnostic.sh"));
+        }
     }
     if qemu {
         script.push_str("{\n");
@@ -285,11 +288,11 @@ fn session(
     }
     script.push_str("code=$?\n");
     if trace_guest {
-        script.push_str("printf 'debug: guest shell returned %s\\n' \"$code\" >/dev/console\n");
+        script.push_str("printf 'TRACE shell returned %s\\n' \"$code\" >&5\n");
     }
     script.push_str("bb sync\n");
     if trace_guest {
-        script.push_str("printf 'debug: guest disks synced\\n' >/dev/console\n");
+        script.push_str("printf 'TRACE disks synced\\n' >&5\n");
     }
     match machine {
         #[cfg(target_os = "linux")]

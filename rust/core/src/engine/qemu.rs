@@ -103,14 +103,29 @@ pub(super) fn run(
     )?;
 
     let terminal = launch.mode == Mode::Terminal;
+    let cpu = if cfg!(windows) && launch.debug {
+        std::env::var("ASSISTANT_SANDBOX_DIAG_CPU").unwrap_or_else(|_| "max".into())
+    } else {
+        "max".into()
+    };
+    let acceleration = if cfg!(windows)
+        && launch.debug
+        && std::env::var_os("ASSISTANT_SANDBOX_DIAG_SINGLE_TCG").is_some()
+    {
+        "tcg,thread=single"
+    } else {
+        "tcg"
+    };
     let mut command = Command::new(&program);
     command
         .current_dir(path)
         .args([
             "-machine",
-            "q35,accel=tcg",
+            "q35",
+            "-accel",
+            acceleration,
             "-cpu",
-            "max",
+            &cpu,
             "-m",
             &memory.to_string(),
             "-nodefaults",
@@ -242,7 +257,14 @@ pub(super) fn run(
                     }
                 });
             }
-            let status = line(&mut control, &mut child.0, None, &stop)?;
+            let status = loop {
+                let message = line(&mut control, &mut child.0, None, &stop)?;
+                if let Some(details) = message.strip_prefix("TRACE ").filter(|_| launch.debug) {
+                    trace(details);
+                } else {
+                    break message;
+                }
+            };
             let code = status
                 .strip_prefix("EXIT ")
                 .and_then(|code| code.parse::<u8>().ok())
