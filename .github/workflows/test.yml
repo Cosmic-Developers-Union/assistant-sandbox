@@ -36,7 +36,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - run: python -m pip install ziglang==0.15.2 cargo-zigbuild==0.24.1
+      - name: Set up the Linux SDK toolchain
+        run: |
+          python -m pip install ziglang==0.15.2 cargo-zigbuild==0.24.1
+          zig_dir=$(python -c 'import pathlib, ziglang; print(pathlib.Path(ziglang.__file__).parent)')
+          "$zig_dir/zig" version
+          echo "$zig_dir" >> "$GITHUB_PATH"
       - run: make test-sdks
       - name: Verify the bundled guest from a real PTY
         run: |

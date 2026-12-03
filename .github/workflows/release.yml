@@ -29,7 +29,12 @@ jobs:
       - name: Check the tag matches the SDK version
         run: test "$GITHUB_REF_NAME" = "v$(node -p 'require("./sdk/typescript/package.json").version')"
       - uses: ./.github/actions/guest-images
-      - run: python -m pip install ziglang==0.15.2 cargo-zigbuild==0.24.1
+      - name: Set up the Linux SDK toolchain
+        run: |
+          python -m pip install ziglang==0.15.2 cargo-zigbuild==0.24.1
+          zig_dir=$(python -c 'import pathlib, ziglang; print(pathlib.Path(ziglang.__file__).parent)')
+          "$zig_dir/zig" version
+          echo "$zig_dir" >> "$GITHUB_PATH"
       - name: Build release CLIs and SBOM
         shell: bash
         run: sh tools/release/build-release.sh dist "${GITHUB_REF_NAME}"
