@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 
+	"github.com/Cosmic-Developers-Union/assistant-sandbox/adapters/responses"
 	nativeshell "github.com/Cosmic-Developers-Union/assistant-sandbox/guest/native"
 	"github.com/Cosmic-Developers-Union/assistant-sandbox/internal/nanocli"
 	sandbox "github.com/Cosmic-Developers-Union/assistant-sandbox/sdk/go"
@@ -25,6 +26,9 @@ const (
 )
 
 func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
+	if len(args) > 0 && args[0] == "serve" {
+		return runHost(ctx, args[1:], stdout, stderr)
+	}
 	if len(args) > 0 && args[0] == "desktop" {
 		return runDesktop(ctx, args[1:], stdout, stderr)
 	}
@@ -141,8 +145,6 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	interactive := !*work && *session && !*noPTY && terminalPair(stdin, stdout)
 	mode := sandbox.ModeCommand
 	switch {
-	case *work:
-		mode = sandbox.ModeWork
 	case interactive:
 		mode = sandbox.ModeTerminal
 	case *session:
@@ -177,6 +179,22 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		Mode: mode, Engine: *engine, Shell: string(selectedShell), Script: *command, Term: os.Getenv("TERM"),
 		Directory: *dir, ReadOnly: *readOnly, System: diskPath,
 		Mounts: sdkMounts(volumes), MemoryMiB: memoryBytes >> 20, Debug: *debug,
+	}
+	if *work {
+		guest, err := r.Create(ctx, config, stderr)
+		if err != nil {
+			return 1, err
+		}
+		if input, ok := stdin.(*os.File); ok {
+			stop := context.AfterFunc(ctx, func() { _ = input.Close() })
+			defer stop()
+		}
+		err = responses.Serve(ctx, guest, stdin, stdout)
+		err = errors.Join(err, guest.Destroy())
+		if err != nil {
+			return 1, err
+		}
+		return 0, nil
 	}
 	return r.Run(ctx, config, stdin, stdout, stderr)
 }

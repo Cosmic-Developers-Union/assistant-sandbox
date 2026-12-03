@@ -1,14 +1,13 @@
 use std::{
-    io::{self, BufWriter, Write},
+    io::{self, Read, Seek, Write},
     process::{Child, Command, Stdio},
     thread,
     time::{Duration, Instant},
 };
 
-use assistant_sandbox_protocol::read_frame;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 #[derive(Clone, Copy, Default, Deserialize)]
 struct Point {
@@ -38,77 +37,53 @@ pub struct Action {
     scroll_y: i32,
 }
 
+pub const RFB_SOCKET: &str = "/run/assistant-sandbox/desktop.rfb";
+
 pub fn start() -> io::Result<Desktop> {
-    // The guest sets its desktop environment before starting any subprocesses or threads.
-    unsafe {
-        std::env::set_var("DISPLAY", ":0");
-        for flag in [
-            "MOZ_DISABLE_CONTENT_SANDBOX",
-            "MOZ_DISABLE_RDD_SANDBOX",
-            "MOZ_DISABLE_GPU_SANDBOX",
-        ] {
-            std::env::set_var(flag, "1");
-        }
-    }
     desktop()
-}
-
-#[derive(Deserialize)]
-struct Request {
-    #[serde(rename = "type")]
-    kind: String,
-    #[serde(default)]
-    actions: Vec<Action>,
-}
-
-pub fn serve() -> io::Result<()> {
-    let _desktop = start()?;
-    let mut input = io::stdin().lock();
-    let mut output = BufWriter::new(io::stdout());
-    respond(&mut output, json!({"type":"ready"}))?;
-    while let Some(request) = read_frame::<Request>(&mut input)? {
-        if request.kind == "shutdown" {
-            return Ok(());
-        }
-        let result = if request.kind == "desktop" && request.actions.len() <= 64 {
-            capture(request.actions)
-        } else {
-            Err(io::Error::other("invalid desktop request"))
-        };
-        match result {
-            Ok(png) => respond(
-                &mut output,
-                json!({"type":"frame","png":STANDARD.encode(png)}),
-            )?,
-            Err(error) => respond(
-                &mut output,
-                json!({"type":"error","message":error.to_string()}),
-            )?,
-        }
-    }
-    Ok(())
-}
-
-fn respond(output: &mut impl Write, value: Value) -> io::Result<()> {
-    serde_json::to_writer(&mut *output, &value)?;
-    output.write_all(b"\n")?;
-    output.flush()
 }
 
 fn desktop() -> io::Result<Desktop> {
     let mut desktop = Desktop(Vec::new());
+    let mut log = tempfile::tempfile_in("/run/assistant-sandbox")?;
     desktop.start(
-        "Xvfb",
-        &[":0", "-screen", "0", "1280x800x24", "-nolisten", "tcp"],
+        "Xtigervnc",
+        &[
+            ":0",
+            "-geometry",
+            "1280x800",
+            "-depth",
+            "24",
+            "-nolisten",
+            "tcp",
+            "-rfbport",
+            "-1",
+            "-rfbunixpath",
+            RFB_SOCKET,
+            "-rfbunixmode",
+            "0600",
+            "-SecurityTypes",
+            "None",
+            "-AlwaysShared",
+            "-Log",
+            "*:stderr:10",
+        ],
+        Stdio::from(log.try_clone()?),
     )?;
     let deadline = Instant::now() + Duration::from_secs(8);
     while input(&["getmouselocation".into()], None, deadline).is_err() {
-        if Instant::now() >= deadline {
-            return Err(io::Error::other("desktop did not start"));
+        if desktop.0[0].try_wait()?.is_some() || Instant::now() >= deadline {
+            let mut diagnostic = Vec::new();
+            log.rewind()?;
+            log.take(32 << 10).read_to_end(&mut diagnostic)?;
+            return Err(io::Error::other(format!(
+                "desktop did not start: {}",
+                String::from_utf8_lossy(&diagnostic).trim()
+            )));
         }
         thread::sleep(Duration::from_millis(40));
     }
-    desktop.start("openbox", &[])?;
+    desktop.start("openbox", &[], Stdio::inherit())?;
     desktop.start(
         "xterm",
         &[
@@ -121,6 +96,7 @@ fn desktop() -> io::Result<Desktop> {
             "-geometry",
             "100x28+28+28",
         ],
+        Stdio::inherit(),
     )?;
     Ok(desktop)
 }
@@ -128,12 +104,13 @@ fn desktop() -> io::Result<Desktop> {
 pub struct Desktop(Vec<Child>);
 
 impl Desktop {
-    fn start(&mut self, program: &str, args: &[&str]) -> io::Result<()> {
+    fn start(&mut self, program: &str, args: &[&str], stderr: Stdio) -> io::Result<()> {
         self.0.push(
             Command::new(program)
                 .args(args)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
+                .stderr(stderr)
                 .spawn()?,
         );
         Ok(())
@@ -147,6 +124,17 @@ impl Drop for Desktop {
             let _ = child.wait();
         }
     }
+}
+
+pub fn frame(actions: Vec<Value>) -> io::Result<String> {
+    if actions.len() > 64 {
+        return Err(io::Error::other("at most 64 desktop actions per frame"));
+    }
+    let actions = actions
+        .into_iter()
+        .map(serde_json::from_value::<Action>)
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(STANDARD.encode(capture(actions)?))
 }
 
 pub fn capture(actions: Vec<Action>) -> io::Result<Vec<u8>> {

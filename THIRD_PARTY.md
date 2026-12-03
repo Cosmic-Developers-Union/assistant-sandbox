@@ -3,6 +3,7 @@
 模块依赖(与 [go.mod](go.mod)/[go.sum](go.sum) 固定版本一一对应,
 由 [许可核对测试](internal/metadata/licenses_test.go) 在 CI 强制):
 
+- github.com/coder/websocket v1.8.15，ISC。完整许可见 [coder-websocket-LICENSE](licenses/coder-websocket-LICENSE)。
 - mvdan.cc/sh/v3 v3.14.0，BSD-3-Clause。来源：https://github.com/mvdan/sh/tree/v3.14.0 ，完整许可见 [mvdan-sh-LICENSE](licenses/mvdan-sh-LICENSE)。
 - github.com/mattn/go-runewidth v0.0.23，MIT。来源：https://github.com/mattn/go-runewidth/tree/v0.0.23 ，完整许可见 [go-runewidth-LICENSE](licenses/go-runewidth-LICENSE)。
 - github.com/spf13/pflag v1.0.10，BSD-3-Clause。来源：https://github.com/spf13/pflag/tree/v1.0.10 ，完整许可见 [spf13-pflag-LICENSE](licenses/spf13-pflag-LICENSE)。
@@ -17,6 +18,8 @@
 - github.com/klauspost/compress v1.20.5，BSD-3-Clause。来源：https://github.com/klauspost/compress/tree/v1.20.5 ，完整许可见 [klauspost-compress-LICENSE](licenses/klauspost-compress-LICENSE)。
 
 内嵌与适配代码:
+
+- noVNC v1.7.0，MPL-2.0。浏览器发行文件和源码地址见 [noVNC 许可清单](internal/desktopview/viewer/LICENSE.txt)。
 
 - 内嵌 UML 的加载器与 libc 来自 Debian trixie amd64 的 glibc 2.41-12+deb13u5。
   来源为 [Debian glibc 源码包](https://sources.debian.org/src/glibc/2.41-12%2Bdeb13u5/)。

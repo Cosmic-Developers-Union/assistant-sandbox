@@ -4,13 +4,13 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Literal
 
-PROTOCOL_VERSION = 1
+PROTOCOL_VERSION = 2
 MAX_RUNNING = 8
 MAX_SCRIPT = 65536
-MAX_FRAME = 1048576
+MAX_FRAME = 8388608
 MAX_OUTPUT = 1048576
 
-Mode = Literal['exec', 'command', 'script', 'terminal', 'desktop', 'work']
+Mode = Literal['exec', 'command', 'script', 'terminal']
 Shell = Literal['bash', 'sh']
 
 

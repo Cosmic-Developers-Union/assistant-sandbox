@@ -3,8 +3,8 @@ use std::io::{self, BufRead, Read, Write};
 use schemars::{JsonSchema, schema_for};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-pub const VERSION: u32 = 1;
-pub const MAX_FRAME_BYTES: usize = 1 << 20;
+pub const VERSION: u32 = 2;
+pub const MAX_FRAME_BYTES: usize = 8 << 20;
 pub const MAX_SCRIPT_BYTES: usize = 64 << 10;
 pub const MAX_OUTPUT_BYTES: usize = 1 << 20;
 pub const MAX_RUNNING: usize = 8;
@@ -19,8 +19,6 @@ pub enum Mode {
     Command,
     Script,
     Terminal,
-    Desktop,
-    Work,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize, JsonSchema)]
@@ -73,6 +71,37 @@ pub enum Request {
         timeout_ms: Option<u64>,
         output_limit: usize,
     },
+    ShellOpen {
+        id: ExecId,
+    },
+    ShellRun {
+        id: ExecId,
+        session: ExecId,
+        script: String,
+        timeout_ms: Option<u64>,
+        output_limit: usize,
+    },
+    ShellClose {
+        id: ExecId,
+        session: ExecId,
+    },
+    DesktopOpen {
+        id: ExecId,
+    },
+    DesktopFrame {
+        id: ExecId,
+        actions: Vec<serde_json::Value>,
+    },
+    VncOpen {
+        id: ExecId,
+    },
+    VncWrite {
+        id: ExecId,
+        data: Vec<u8>,
+    },
+    VncClose {
+        id: ExecId,
+    },
     Cancel {
         id: ExecId,
     },
@@ -105,11 +134,20 @@ pub enum Event {
         stream: Stream,
         data: Vec<u8>,
     },
+    Reply {
+        id: ExecId,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        value: Option<serde_json::Value>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
     Finished {
         id: ExecId,
         outcome: Outcome,
         stdout_truncated: bool,
         stderr_truncated: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        shell_closed: bool,
     },
 }
 

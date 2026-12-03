@@ -69,6 +69,8 @@ var hostImportAllowlist = map[string]map[string]bool{
 		"platform/filesystem/share_linux_amd64.go":     true,
 	},
 	"crypto/rand": {
+		"cmd/assistant-sandbox/serve.go":     true,
+		"host/host.go":                       true,
 		"cmd/assistant-sandbox/desktop.go":   true,
 		"platform/entropy/entropy_native.go": true,
 		"instance/native_pty_linux_amd64.go": true,
@@ -93,6 +95,7 @@ var hostImportAllowlist = map[string]map[string]bool{
 		"vm/memory/table.go": true,
 	},
 	"net": {
+		"cmd/assistant-sandbox/serve.go":        true,
 		"cmd/assistant-sandbox/desktop.go":      true,
 		"platform/network/network.go":           true,
 		"instance/native_egress_linux_amd64.go": true,

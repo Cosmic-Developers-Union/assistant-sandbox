@@ -3,6 +3,7 @@ module github.com/Cosmic-Developers-Union/assistant-sandbox
 go 1.27.0
 
 require (
+	github.com/coder/websocket v1.8.15
 	github.com/gofrs/flock v0.13.0
 	github.com/hugelgupf/p9 v0.5.1
 	github.com/klauspost/compress v1.20.5

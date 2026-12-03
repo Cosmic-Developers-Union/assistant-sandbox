@@ -55,6 +55,8 @@ jobs:
         run: |
           make nano nano-web
           ./dist/assistant-nano -c 'echo value > sample; cat sample | grep value' | grep -x value
+      - name: Verify the local Host protocol
+        run: python3 testdata/release/host-check.py ./assistant-sandbox
       - name: Check release downloads
         run: |
           GOOS=darwin GOARCH=arm64 sh testdata/release/build-release.sh "${RUNNER_TEMP}/dist" ci

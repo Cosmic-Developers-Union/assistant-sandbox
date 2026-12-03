@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from base64 import b64decode
 from dataclasses import asdict, dataclass
 import json
 import os
@@ -12,6 +13,7 @@ import struct
 import subprocess
 from tempfile import TemporaryDirectory
 from threading import Lock, Thread
+from typing import TypedDict
 from ._contract import MAX_FRAME, MAX_OUTPUT, MAX_RUNNING, MAX_SCRIPT, PROTOCOL_VERSION, Mount, Options
 
 
@@ -34,6 +36,7 @@ class Event:
     outcome: Outcome | None = None
     stdout_truncated: bool = False
     stderr_truncated: bool = False
+    shell_closed: bool = False
 
 
 class Execution:
@@ -96,6 +99,7 @@ class Sandbox:
         self._lock = Lock()
         self._send = Lock()
         self._jobs: dict[int, Execution] = {}
+        self._calls: dict[int, Queue] = {}
         self._counter = 0
         self._closed: SandboxError | None = None
         self._ready: Queue[SandboxError | None] = Queue(1)
@@ -116,6 +120,9 @@ class Sandbox:
             raise
 
     def exec(self, script: str, *, timeout_ms: int | None = None, output_limit: int = 64 << 10) -> Execution:
+        return self._exec(script, timeout_ms=timeout_ms, output_limit=output_limit)
+
+    def _exec(self, script: str, *, timeout_ms: int | None, output_limit: int, session: int | None = None) -> Execution:
         if len(script.encode()) > MAX_SCRIPT or not 0 <= output_limit <= MAX_OUTPUT or (
             timeout_ms is not None and timeout_ms <= 0
         ):
@@ -129,12 +136,41 @@ class Sandbox:
             job = Execution(self._counter)
             self._jobs[job.id] = job
         try:
-            self._request(type="exec", id=job.id, script=script, timeout_ms=timeout_ms, output_limit=output_limit)
+            request = {"type": "exec", "id": job.id, "script": script, "timeout_ms": timeout_ms, "output_limit": output_limit}
+            if session is not None:
+                request.update(type="shell_run", session=session)
+            self._request(**request)
         except BaseException:
             with self._lock:
                 self._jobs.pop(job.id, None)
             raise
         return job
+
+    def open_shell(self) -> ShellSession:
+        opened = self._call("shell_open")
+        return ShellSession(self, opened["session"])
+
+    def desktop(self) -> Desktop:
+        self._call("desktop_open")
+        return Desktop(self)
+
+    def _call(self, action: str, **params):
+        inbox: Queue = Queue(1)
+        with self._lock:
+            if self._closed:
+                raise self._closed
+            self._counter += 1
+            identifier = self._counter
+            self._calls[identifier] = inbox
+        try:
+            self._request(type=action, id=identifier, **params)
+            response = inbox.get()
+            if "error" in response:
+                raise SandboxError(response["error"])
+            return response.get("value")
+        finally:
+            with self._lock:
+                self._calls.pop(identifier, None)
 
     def cancel(self, identifier: int) -> None:
         self._request(type="cancel", id=identifier)
@@ -185,6 +221,12 @@ class Sandbox:
                         raise SandboxError("invalid sandbox event frame")
                     message = json.loads(line)
                     identifier = message.pop("id")
+                    if message["type"] == "reply":
+                        with self._lock:
+                            inbox = self._calls.pop(identifier, None)
+                            if inbox is not None:
+                                inbox.put_nowait(message)
+                        continue
                     if message["type"] == "output":
                         message["data"] = bytes(message["data"])
                     elif message["type"] == "finished":
@@ -208,6 +250,71 @@ class Sandbox:
             for job in self._jobs.values():
                 job._events.put(Event("finished", outcome=Outcome("failed", message=str(error))))
             self._jobs.clear()
+            for call in self._calls.values():
+                call.put_nowait({"error": str(error)})
+            self._calls.clear()
+
+
+
+class ShellSession:
+    def __init__(self, sandbox: Sandbox, identifier: int) -> None:
+        self.id = identifier
+        self._sandbox = sandbox
+        self._closed = False
+
+    def run(self, script: str, *, timeout_ms: int | None = None, output_limit: int = 64 << 10) -> Execution:
+        if self._closed:
+            raise SandboxError("shell session is closed")
+        return self._sandbox._exec(script, timeout_ms=timeout_ms, output_limit=output_limit, session=self.id)
+
+    def interrupt(self, identifier: int) -> None:
+        self._sandbox.cancel(identifier)
+
+    def close(self) -> None:
+        if not self._closed:
+            self._sandbox._call("shell_close", session=self.id)
+            self._closed = True
+
+    def __enter__(self) -> ShellSession:
+        return self
+
+    def __exit__(self, *_info) -> None:
+        self.close()
+
+
+class Point(TypedDict):
+    x: int
+    y: int
+
+
+class _RequiredAction(TypedDict):
+    type: str
+
+
+class DesktopAction(_RequiredAction, total=False):
+    x: int
+    y: int
+    button: str
+    keys: list[str]
+    path: list[Point]
+    text: str
+    scroll_x: int
+    scroll_y: int
+
+
+class Desktop:
+    def __init__(self, sandbox: Sandbox) -> None:
+        self._sandbox = sandbox
+        self._closed = False
+
+    def frame(self, actions: list[DesktopAction] | None = None) -> bytes:
+        if self._closed:
+            raise SandboxError("desktop is closed")
+        result = self._sandbox._call("desktop_frame", actions=actions or [])
+        return b64decode(result["png"], validate=True)
+
+    def close(self) -> None:
+        self._closed = True
 
 
 def read_core(bundle: Path) -> bytes:

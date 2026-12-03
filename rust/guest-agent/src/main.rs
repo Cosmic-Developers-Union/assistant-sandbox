@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 use std::io::{self, BufWriter, Read, Write};
+use std::net::Shutdown;
 use std::os::fd::{AsRawFd, RawFd};
+use std::os::unix::net::UnixStream;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -19,8 +21,6 @@ fn main() -> io::Result<()> {
     match std::env::args().nth(1).as_deref() {
         Some("--input") => receive_input(),
         Some("--apt") => apt::serve(),
-        Some("--work") => responses::serve(),
-        Some("--desktop") => desktop::serve(),
         _ => serve_exec(),
     }
 }
@@ -49,6 +49,9 @@ fn serve_exec() -> io::Result<()> {
     let mut input = io::stdin().lock();
     let output = Mutex::new(BufWriter::new(io::stdout()));
     let active = Mutex::new(HashMap::<ExecId, Arc<AtomicBool>>::new());
+    let mut shells = HashMap::<ExecId, shell::Queue>::new();
+    let desktop = Mutex::new(None);
+    let mut viewers = HashMap::<ExecId, UnixStream>::new();
     emit(&output, Event::Ready { version: VERSION })?;
     thread::scope(|scope| {
         let result = (|| {
@@ -98,12 +101,182 @@ fn serve_exec() -> io::Result<()> {
                                 timeout_ms,
                                 output_limit,
                                 &cancelled,
-                                false,
                                 |stream, data| emit(output, Event::Output { id, stream, data }),
                             );
                             active.lock().unwrap().remove(&id);
                             let _ = emit(output, event);
                         });
+                    }
+                    Request::ShellOpen { id } => {
+                        if shells.len() >= MAX_RUNNING {
+                            reply(
+                                &output,
+                                id,
+                                Err(io::Error::other("shell session limit reached")),
+                            )?;
+                            continue;
+                        }
+                        match shell::Shell::start() {
+                            Ok(mut shell) => {
+                                let (queue, tasks) = shell::Shell::queue();
+                                let closing = Arc::clone(&queue.closing);
+                                shells.insert(id, queue);
+                                let output = &output;
+                                let active = &active;
+                                scope.spawn(move || {
+                                    for job in tasks {
+                                        let event = shell.run(&job, &closing, |stream, data| {
+                                            emit(
+                                                output,
+                                                Event::Output {
+                                                    id: job.id,
+                                                    stream,
+                                                    data,
+                                                },
+                                            )
+                                        });
+                                        active.lock().unwrap().remove(&job.id);
+                                        let _ = emit(output, event);
+                                    }
+                                });
+                                reply(&output, id, Ok(serde_json::json!({"session":id})))?;
+                            }
+                            Err(error) => reply(&output, id, Err(error))?,
+                        }
+                    }
+                    Request::ShellRun {
+                        id,
+                        session,
+                        script,
+                        timeout_ms,
+                        output_limit,
+                    } => {
+                        let mut jobs = active.lock().unwrap();
+                        if jobs.contains_key(&id) {
+                            return Err(io::Error::other("duplicate execution ID"));
+                        }
+                        let rejection = if jobs.len() >= MAX_RUNNING {
+                            Some("guest command concurrency limit reached")
+                        } else if script.len() > MAX_SCRIPT_BYTES || output_limit > MAX_OUTPUT_BYTES
+                        {
+                            Some("guest command exceeds script or output limit")
+                        } else if !shells.contains_key(&session) {
+                            Some("shell session is closed")
+                        } else {
+                            None
+                        };
+                        if let Some(message) = rejection {
+                            emit(
+                                &output,
+                                finished(
+                                    id,
+                                    Outcome::Failed {
+                                        message: message.into(),
+                                    },
+                                ),
+                            )?;
+                            continue;
+                        }
+                        let cancelled = Arc::new(AtomicBool::new(false));
+                        jobs.insert(id, Arc::clone(&cancelled));
+                        let invocation = shell::Invocation {
+                            id,
+                            script,
+                            timeout_ms,
+                            output_limit,
+                            cancelled,
+                        };
+                        if shells[&session].sender.try_send(invocation).is_err() {
+                            jobs.remove(&id);
+                            emit(
+                                &output,
+                                finished(
+                                    id,
+                                    Outcome::Failed {
+                                        message: "shell command queue is full".into(),
+                                    },
+                                ),
+                            )?;
+                        }
+                    }
+                    Request::ShellClose { id, session } => {
+                        if let Some(queue) = shells.remove(&session) {
+                            queue.closing.store(true, Relaxed);
+                        }
+                        reply(&output, id, Ok(serde_json::Value::Null))?;
+                    }
+                    Request::DesktopOpen { id } => {
+                        let mut display = desktop.lock().unwrap();
+                        let result = desktop_ready(&mut display).map(|_| serde_json::Value::Null);
+                        reply(&output, id, result)?;
+                    }
+                    Request::DesktopFrame { id, actions } => {
+                        let desktop = &desktop;
+                        let output = &output;
+                        scope.spawn(move || {
+                            let mut display = desktop.lock().unwrap();
+                            let result = desktop_ready(&mut display)
+                                .and_then(|_| desktop::frame(actions))
+                                .map(|png| serde_json::json!({"png":png}));
+                            let _ = reply(output, id, result);
+                        });
+                    }
+                    Request::VncOpen { id } => {
+                        let stream = if viewers.len() >= MAX_RUNNING {
+                            Err(io::Error::other("VNC connection limit reached"))
+                        } else {
+                            let mut display = desktop.lock().unwrap();
+                            desktop_ready(&mut display)
+                                .and_then(|_| UnixStream::connect(desktop::RFB_SOCKET))
+                        };
+                        match stream {
+                            Ok(stream) => {
+                                stream.set_write_timeout(Some(Duration::from_secs(5)))?;
+                                let mut input = stream.try_clone()?;
+                                viewers.insert(id, stream);
+                                let output = &output;
+                                scope.spawn(move || {
+                                    let mut buffer = [0; CHUNK_BYTES];
+                                    while let Ok(count) = input.read(&mut buffer) {
+                                        if count == 0
+                                            || emit(
+                                                output,
+                                                Event::Output {
+                                                    id,
+                                                    stream: Stream::Stdout,
+                                                    data: buffer[..count].to_vec(),
+                                                },
+                                            )
+                                            .is_err()
+                                        {
+                                            break;
+                                        }
+                                    }
+                                    let _ = emit(output, finished(id, Outcome::Exited { code: 0 }));
+                                });
+                            }
+                            Err(error) => emit(
+                                &output,
+                                finished(
+                                    id,
+                                    Outcome::Failed {
+                                        message: error.to_string(),
+                                    },
+                                ),
+                            )?,
+                        }
+                    }
+                    Request::VncWrite { id, data } => {
+                        if let Some(stream) = viewers.get_mut(&id)
+                            && (data.len() > 8192 || stream.write_all(&data).is_err())
+                        {
+                            let _ = stream.shutdown(Shutdown::Both);
+                        }
+                    }
+                    Request::VncClose { id } => {
+                        if let Some(stream) = viewers.remove(&id) {
+                            let _ = stream.shutdown(Shutdown::Both);
+                        }
                     }
                     Request::Cancel { id } => {
                         if let Some(cancelled) = active.lock().unwrap().get(&id) {
@@ -116,6 +289,12 @@ fn serve_exec() -> io::Result<()> {
         })();
         for cancelled in active.lock().unwrap().values() {
             cancelled.store(true, Relaxed);
+        }
+        for (_, queue) in shells.drain() {
+            queue.closing.store(true, Relaxed);
+        }
+        for (_, viewer) in viewers.drain() {
+            let _ = viewer.shutdown(Shutdown::Both);
         }
         result
     })
@@ -131,6 +310,7 @@ fn finished(id: ExecId, outcome: Outcome) -> Event {
         outcome,
         stdout_truncated: false,
         stderr_truncated: false,
+        shell_closed: false,
     }
 }
 
@@ -140,7 +320,6 @@ fn run(
     timeout_ms: Option<u64>,
     output_limit: usize,
     cancelled: &AtomicBool,
-    keep_background: bool,
     mut send: impl FnMut(Stream, Vec<u8>) -> io::Result<()>,
 ) -> Event {
     let mut child = match Command::new("/bin/bash")
@@ -201,9 +380,7 @@ fn run(
     })();
     // Keep the group leader unreaped until signalling its group so its PID cannot be recycled.
     // SAFETY: process_group(0) created the child's group with this ID.
-    if !keep_background || !matches!(outcome, Ok(None)) {
-        unsafe { libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL) };
-    }
+    unsafe { libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL) };
     let status = child.wait();
     let mut outcome = match (outcome, status) {
         (Ok(Some(outcome)), Ok(_)) => outcome,
@@ -231,30 +408,27 @@ fn run(
         outcome,
         stdout_truncated: streams[0].truncated,
         stderr_truncated: streams[1].truncated,
+        shell_closed: false,
     }
 }
 
-fn capture_shell(script: &str, timeout: Duration, limit: usize) -> (Outcome, Vec<u8>, Vec<u8>) {
-    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
-    let result = run(
-        0,
-        script,
-        Some(timeout.as_millis() as u64),
-        limit,
-        &AtomicBool::new(false),
-        true,
-        |stream, data| {
-            match stream {
-                Stream::Stdout => stdout.extend(data),
-                Stream::Stderr => stderr.extend(data),
-            }
-            Ok(())
-        },
-    );
-    let Event::Finished { outcome, .. } = result else {
-        unreachable!()
+fn desktop_ready(desktop: &mut Option<desktop::Desktop>) -> io::Result<()> {
+    if desktop.is_none() {
+        *desktop = Some(desktop::start()?);
+    }
+    Ok(())
+}
+
+fn reply(
+    output: &Mutex<impl Write>,
+    id: ExecId,
+    result: io::Result<serde_json::Value>,
+) -> io::Result<()> {
+    let (value, error) = match result {
+        Ok(value) => (Some(value), None),
+        Err(error) => (None, Some(error.to_string())),
     };
-    (outcome, stdout, stderr)
+    emit(output, Event::Reply { id, value, error })
 }
 
 fn exited(child: &Child) -> io::Result<bool> {
@@ -287,8 +461,8 @@ fn set_nonblocking(fd: RawFd) -> io::Result<()> {
     Ok(())
 }
 
-trait ProcessPipe: Read + AsRawFd {}
-impl<T: Read + AsRawFd> ProcessPipe for T {}
+trait ProcessPipe: Read + AsRawFd + Send {}
+impl<T: Read + AsRawFd + Send> ProcessPipe for T {}
 
 struct Pipe {
     reader: Box<dyn ProcessPipe>,
@@ -350,5 +524,4 @@ impl Pipe {
 }
 mod apt;
 mod desktop;
-#[path = "adapters/responses.rs"]
-mod responses;
+mod shell;

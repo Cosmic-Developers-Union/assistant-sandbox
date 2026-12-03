@@ -30,7 +30,7 @@ make build
 ./assistant-sandbox nano -c 'printf "hello\n" > notes.txt; cat notes.txt'
 ```
 
-`desktop` 启动真实 Debian 图形会话，并打印可操作的本地浏览器地址。页面支持点击、拖动、滚动和键盘输入。核心的桌面入口提供屏幕和输入事件。Responses 工具调用由客体代理中的适配器处理。
+`desktop` 启动 Debian 图形会话，并打印 noVNC 浏览器地址。鼠标、键盘与屏幕数据通过 RFB 传输。Responses 工具调用由宿主侧适配器处理。
 
 Nano 为 Windows、macOS、Linux 和 Web 提供 Bash 兼容解释器、内置命令和虚拟文件系统。Nano 可以在各端运行同一套脚本和文件操作。`make nano` 生成独立的 `dist/assistant-nano`，构建只需要 Go。`make nano-web` 生成 `dist/nano-web`，通过 localhost 或 HTTPS 提供该目录即可打开浏览器终端。页面可将工作区快照保存到浏览器存储。
 
@@ -61,6 +61,10 @@ with Runtime("assistant-sandbox-core-linux-amd64.bundle").create() as session:
 ```
 
 `make release` 生成 CLI、独立核心包、Python wheel 和 npm 包。构建发行包还需要 pip 和 Node.js。Go 模块随同一源码标签分发。
+
+连续 Bash 会话可通过 Go 的 `OpenShell`、Python 的 `open_shell` 或 TypeScript 的 `openShell` 打开。会话内多次执行共享目录、变量和函数。三个 SDK 均可在同一 sandbox 上操作桌面并获取截图。
+
+`assistant-sandbox serve` 提供带身份验证的本地 Host API。客户端可按 ID 接回已有的 sandbox 和 Shell，也可从已收到的事件序号续读命令输出。 [Host API](docs/runtime/work.md#host-api)
 
 ## 存储和目录
 

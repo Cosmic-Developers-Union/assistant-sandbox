@@ -22,12 +22,15 @@ type Outcome struct {
 }
 
 type Event struct {
-	Type            string  `json:"type"`
-	Stream          string  `json:"stream"`
-	Data            []byte  `json:"data"`
-	Outcome         Outcome `json:"outcome"`
-	StdoutTruncated bool    `json:"stdout_truncated"`
-	StderrTruncated bool    `json:"stderr_truncated"`
+	Type            string          `json:"type"`
+	Stream          string          `json:"stream"`
+	Data            []byte          `json:"data"`
+	Outcome         Outcome         `json:"outcome"`
+	StdoutTruncated bool            `json:"stdout_truncated"`
+	StderrTruncated bool            `json:"stderr_truncated"`
+	ShellClosed     bool            `json:"shell_closed"`
+	Value           json.RawMessage `json:"value"`
+	Error           string          `json:"error"`
 }
 
 type Sandbox struct {
@@ -38,6 +41,7 @@ type Sandbox struct {
 	active    sync.Mutex
 	next      uint64
 	jobs      map[uint64]*Execution
+	calls     map[uint64]*Execution
 	closed    error
 	stopped   chan struct{}
 	waitErr   error
@@ -87,7 +91,7 @@ func (r Runtime) Create(ctx context.Context, options Options, diagnostics io.Wri
 	}
 	s := &Session{
 		process: process, stdin: in, encoder: json.NewEncoder(in),
-		jobs: make(map[uint64]*Execution), stopped: make(chan struct{}),
+		jobs: make(map[uint64]*Execution), calls: make(map[uint64]*Execution), stopped: make(chan struct{}),
 	}
 	ready := make(chan error, 1)
 	go s.read(out, ready)
@@ -110,6 +114,10 @@ func (r Runtime) Create(ctx context.Context, options Options, diagnostics io.Wri
 }
 
 func (s *Sandbox) Exec(script string, options ExecOptions) (*Execution, error) {
+	return s.execute(0, script, options)
+}
+
+func (s *Sandbox) execute(session uint64, script string, options ExecOptions) (*Execution, error) {
 	limit := 64 << 10
 	if options.OutputLimit != nil {
 		limit = *options.OutputLimit
@@ -138,6 +146,10 @@ func (s *Sandbox) Exec(script string, options ExecOptions) (*Execution, error) {
 	request := map[string]any{
 		"type": "exec", "id": execution.ID, "script": script,
 		"timeout_ms": timeout, "output_limit": limit,
+	}
+	if session != 0 {
+		request["type"] = "shell_run"
+		request["session"] = session
 	}
 	if err := s.write(request); err != nil {
 		s.active.Lock()
@@ -197,7 +209,7 @@ func (s *Sandbox) read(output io.ReadCloser, ready chan<- error) {
 			Event
 			ID uint64 `json:"id"`
 		}
-		if json.Unmarshal(scanner.Bytes(), &event) != nil || (event.Type != "output" && event.Type != "finished") {
+		if json.Unmarshal(scanner.Bytes(), &event) != nil || (event.Type != "output" && event.Type != "finished" && event.Type != "reply") {
 			break
 		}
 		s.active.Lock()
@@ -205,6 +217,11 @@ func (s *Sandbox) read(output io.ReadCloser, ready chan<- error) {
 			found.push(event.Event)
 			if event.Type == "finished" {
 				delete(s.jobs, event.ID)
+			}
+		} else if found := s.calls[event.ID]; found != nil {
+			found.push(event.Event)
+			if event.Type != "output" {
+				delete(s.calls, event.ID)
 			}
 		}
 		s.active.Unlock()
@@ -219,16 +236,18 @@ func (s *Sandbox) read(output io.ReadCloser, ready chan<- error) {
 	s.active.Lock()
 	defer s.active.Unlock()
 	s.closed = errors.Join(errors.New("sandbox event stream closed"), scanner.Err(), err)
-	for _, execution := range s.jobs {
-		execution.push(Event{Type: "finished", Outcome: Outcome{Type: "failed", Message: s.closed.Error()}})
+	for _, entries := range []map[uint64]*Execution{s.jobs, s.calls} {
+		for _, execution := range entries {
+			execution.push(Event{Type: "finished", Outcome: Outcome{Type: "failed", Message: s.closed.Error()}})
+		}
+		clear(entries)
 	}
-	clear(s.jobs)
 }
 
 func (e *Execution) push(event Event) {
 	e.mu.Lock()
 	e.events = append(e.events, event)
-	e.exited = event.Type == "finished"
+	e.exited = event.Type == "finished" || event.Type == "reply"
 	e.mu.Unlock()
 	select {
 	case e.wake <- struct{}{}:

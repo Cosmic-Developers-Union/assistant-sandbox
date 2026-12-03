@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sandbox Desktop</title>
+<style>
+  :root { color-scheme: dark; font: 14px system-ui, sans-serif; background: #17191c; color: #eef0f2; }
+  body { height: 100dvh; margin: 0; display: grid; grid-template-rows: 46px minmax(0, 1fr); }
+  header { display: flex; align-items: center; gap: 14px; padding: 0 20px; background: #212428; border-bottom: 1px solid #34383d; }
+  #status { margin-left: auto; color: #adb5bd; }
+  button { border: 1px solid #464c53; border-radius: 5px; background: #2b3036; padding: 5px 10px; color: inherit; cursor: pointer; }
+  button[hidden] { display: none; }
+  #desktop { min-width: 0; min-height: 0; }
+</style>
+<header><strong>Sandbox Desktop</strong><span id="status" role="status">Connecting</span><button id="reconnect" hidden>Reconnect</button></header>
+<main id="desktop" aria-label="Interactive Debian desktop"></main>
+<script type="module">
+  import RFB from './viewer/novnc.js';
+
+  const status = document.querySelector('#status');
+  const reconnect = document.querySelector('#reconnect');
+  const display = document.querySelector('#desktop');
+
+  function connect() {
+    reconnect.hidden = true;
+    status.textContent = 'Connecting';
+    const url = new URL('vnc', document.baseURI);
+    url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    try {
+      const desktop = new RFB(display, url.toString(), { shared: true });
+      desktop.scaleViewport = true;
+      desktop.addEventListener('connect', () => {
+        status.textContent = 'Connected';
+        desktop.focus();
+      });
+      desktop.addEventListener('disconnect', () => {
+        status.textContent = 'Disconnected';
+        reconnect.hidden = false;
+      });
+    } catch {
+      status.textContent = 'Connection failed';
+      reconnect.hidden = false;
+    }
+  }
+
+  reconnect.addEventListener('click', connect);
+  connect();
+</script>
+</html>

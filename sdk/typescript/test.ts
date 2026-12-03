@@ -25,3 +25,26 @@ test("Rust core streams and cancels independent commands", { timeout: 20_000 }, 
     await session.destroy();
   }
 });
+
+test("a sandbox exposes a persistent shell and its own desktop", { timeout: 40_000 }, async () => {
+  const sandbox = await new Runtime(process.env.ASSISTANT_SANDBOX_BUNDLE!).create();
+  try {
+    const shell = await sandbox.openShell();
+    const setup = await shell.run("cd /tmp; export STATE=typescript");
+    for await (const event of setup) {
+      if (event.type === "finished") assert.deepEqual(event.outcome, { type: "exited", code: 0 });
+    }
+    const run = await shell.run("printf '%s %s' \"$PWD\" \"$STATE\"");
+    const chunks: Buffer[] = [];
+    for await (const event of run) {
+      if (event.type === "output") chunks.push(event.data);
+    }
+    assert.equal(Buffer.concat(chunks).toString(), "/tmp typescript");
+    await shell.close();
+    const desktop = await sandbox.desktop();
+    assert.deepEqual((await desktop.frame()).subarray(0, 8), Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+    desktop.close();
+  } finally {
+    await sandbox.destroy();
+  }
+});

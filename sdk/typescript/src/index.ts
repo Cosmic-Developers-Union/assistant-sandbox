@@ -17,9 +17,11 @@ export type Outcome =
   | { type: "failed"; message: string };
 export type Event =
   | { type: "output"; stream: "stdout" | "stderr"; data: Buffer }
-  | { type: "finished"; outcome: Outcome; stdout_truncated: boolean; stderr_truncated: boolean };
+  | { type: "finished"; outcome: Outcome; stdout_truncated: boolean; stderr_truncated: boolean; shell_closed?: boolean };
 
-type WireEvent = { type: "ready"; version: number } |
+type Reply = { type: "reply"; id: number; value?: unknown; error?: string };
+
+type WireEvent = { type: "ready"; version: number } | Reply |
   ({ id: number; type: "output"; stream: "stdout" | "stderr"; data: number[] }) |
   ({ id: number } & Extract<Event, { type: "finished" }>);
 
@@ -124,6 +126,7 @@ export class Sandbox {
   #worker: Worker;
   #counter = 0;
   #jobs = new Map<number, Execution>();
+  #calls = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
   #error?: Error;
   #closing?: Promise<void>;
   readonly ready: Promise<void>;
@@ -136,6 +139,11 @@ export class Sandbox {
   }
 
   async exec(script: string, options: ExecOptions = {}): Promise<Execution> {
+    return this.execute(script, options);
+  }
+
+  /** @internal */
+  async execute(script: string, options: ExecOptions, session?: number): Promise<Execution> {
     const limit = options.output_limit ?? (64 << 10);
     const timeout = options.timeout_ms;
     if (Buffer.byteLength(script) > MAX_SCRIPT || !Number.isInteger(limit) || limit < 0 || limit > MAX_OUTPUT ||
@@ -147,11 +155,35 @@ export class Sandbox {
     const job = new Execution(++this.#counter);
     this.#jobs.set(job.id, job);
     try {
-      await this.#request({ type: "exec", id: job.id, script, output_limit: limit, timeout_ms: timeout ?? null });
+      await this.#request({ type: session === undefined ? "exec" : "shell_run", id: job.id, session, script, output_limit: limit, timeout_ms: timeout ?? null });
       return job;
     } catch (error) {
       this.#jobs.delete(job.id);
       throw error;
+    }
+  }
+
+  async openShell(): Promise<ShellSession> {
+    const opened = await this.call<{ session: number }>("shell_open");
+    return new ShellSession(this, opened.session);
+  }
+
+  async desktop(): Promise<Desktop> {
+    await this.call("desktop_open");
+    return new Desktop(this);
+  }
+
+  /** @internal */
+  async call<T>(action: string, params: object = {}): Promise<T> {
+    const id = ++this.#counter;
+    const result = new Promise<unknown>((resolve, reject) => {
+      this.#calls.set(id, { resolve, reject });
+    });
+    try {
+      const [, value] = await Promise.all([this.#request({ ...params, type: action, id }), result]);
+      return value as T;
+    } finally {
+      this.#calls.delete(id);
     }
   }
 
@@ -192,12 +224,18 @@ export class Sandbox {
           continue;
         }
         if (event.type === "ready") throw new Error("unexpected sandbox startup event");
+        if (event.type === "reply") {
+          const reply = this.#calls.get(event.id);
+          if (event.error) reply?.reject(new Error(event.error));
+          else reply?.resolve(event.value);
+          continue;
+        }
         const job = this.#jobs.get(event.id);
         if (!job) continue;
         if (event.type === "output") job.push({ type: "output", stream: event.stream, data: Buffer.from(event.data) });
         else {
           this.#jobs.delete(event.id);
-          job.push({ type: "finished", outcome: event.outcome, stdout_truncated: event.stdout_truncated, stderr_truncated: event.stderr_truncated });
+          job.push({ type: "finished", outcome: event.outcome, stdout_truncated: event.stdout_truncated, stderr_truncated: event.stderr_truncated, shell_closed: event.shell_closed });
         }
       }
       await this.#worker.exit;
@@ -211,8 +249,62 @@ export class Sandbox {
         job.push({ type: "finished", outcome: { type: "failed", message: error.message }, stdout_truncated: false, stderr_truncated: false });
       }
       this.#jobs.clear();
+      for (const reply of this.#calls.values()) reply.reject(error);
+      this.#calls.clear();
     }
   }
+}
+
+export class ShellSession {
+  #closed = false;
+  readonly id: number;
+  #sandbox: Sandbox;
+
+  constructor(sandbox: Sandbox, id: number) {
+    this.#sandbox = sandbox;
+    this.id = id;
+  }
+
+  run(script: string, options: ExecOptions = {}): Promise<Execution> {
+    if (this.#closed) return Promise.reject(new Error("shell session is closed"));
+    return this.#sandbox.execute(script, options, this.id);
+  }
+
+  interrupt(id: number): Promise<void> { return this.#sandbox.cancel(id); }
+
+  async close(): Promise<void> {
+    if (this.#closed) return;
+    await this.#sandbox.call("shell_close", { session: this.id });
+    this.#closed = true;
+  }
+}
+
+export interface Point { x: number; y: number; }
+export interface DesktopAction {
+  type: string;
+  x?: number;
+  y?: number;
+  button?: string;
+  keys?: string[];
+  path?: Point[];
+  text?: string;
+  scroll_x?: number;
+  scroll_y?: number;
+}
+
+export class Desktop {
+  #closed = false;
+  #sandbox: Sandbox;
+
+  constructor(sandbox: Sandbox) { this.#sandbox = sandbox; }
+
+  async frame(actions: DesktopAction[] = []): Promise<Buffer> {
+    if (this.#closed) throw new Error("desktop is closed");
+    const result = await this.#sandbox.call<{ png: string }>("desktop_frame", { actions });
+    return Buffer.from(result.png, "base64");
+  }
+
+  close(): void { this.#closed = true; }
 }
 
 async function collect(stream: Readable): Promise<Buffer> {
@@ -232,7 +324,7 @@ async function* frames(input: Readable): AsyncGenerator<WireEvent> {
       frame = Buffer.concat([frame, tail.subarray(0, end)]);
       if (newline < 0) break;
       const event = JSON.parse(frame.toString("utf8")) as WireEvent;
-      if (!["ready", "output", "finished"].includes(event.type)) throw new Error("unknown sandbox event");
+      if (!["ready", "output", "finished", "reply"].includes(event.type)) throw new Error("unknown sandbox event");
       yield event;
       frame = Buffer.alloc(0);
       tail = tail.subarray(end + 1);

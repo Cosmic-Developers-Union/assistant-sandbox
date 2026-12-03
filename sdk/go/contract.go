@@ -3,10 +3,10 @@
 package sandbox
 
 const (
-	ProtocolVersion = 1
+	ProtocolVersion = 2
 	MaxExecutions   = 8
 	maxScript       = 65536
-	maxFrame        = 1048576
+	maxFrame        = 8388608
 	maxOutput       = 1048576
 )
 
@@ -17,8 +17,6 @@ const (
 	ModeCommand  Mode = "command"
 	ModeScript   Mode = "script"
 	ModeTerminal Mode = "terminal"
-	ModeDesktop  Mode = "desktop"
-	ModeWork     Mode = "work"
 )
 
 type Mount struct {

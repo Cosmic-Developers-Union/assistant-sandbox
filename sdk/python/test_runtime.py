@@ -21,6 +21,18 @@ class RuntimeTest(TestCase):
             session.cancel(slow.id)
             self.assertEqual(slow.next(timeout=5).outcome.type, "cancelled")
 
+    def test_stateful_shell_and_desktop(self):
+        with Runtime(os.environ["ASSISTANT_SANDBOX_BUNDLE"]).create() as sandbox:
+            with sandbox.open_shell() as shell:
+                self.assertEqual(list(shell.run("cd /tmp; export STATE=python"))[-1].outcome.code, 0)
+                events = list(shell.run("printf '%s %s' \"$PWD\" \"$STATE\""))
+                self.assertEqual(b"".join(event.data for event in events if event.type == "output"), b"/tmp python")
+            desktop = sandbox.desktop()
+            try:
+                self.assertTrue(desktop.frame().startswith(b"\x89PNG\r\n\x1a\n"))
+            finally:
+                desktop.close()
+
 
 if __name__ == "__main__":
     main()

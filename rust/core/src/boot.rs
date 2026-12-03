@@ -226,14 +226,15 @@ fn session(machine: Machine, launch: &Launch, mounts: &[(&str, &str)], migration
     } else {
         ""
     };
+    if launch.mode == Mode::Exec {
+        script.push_str("export DISPLAY=:0 MOZ_DISABLE_CONTENT_SANDBOX=1 MOZ_DISABLE_RDD_SANDBOX=1 MOZ_DISABLE_GPU_SANDBOX=1\n");
+    }
     script.push_str("set +e\n");
     match launch.mode {
         Mode::Terminal => writeln!(script, "bb setsid -c {shell} -i <>{tty} >&0 2>&0").unwrap(),
         Mode::Command => writeln!(script, "{shell}{flags} -c {} </dev/null >\"$output\" 2>\"$diagnostic\"", quote(&launch.script)).unwrap(),
         Mode::Script => writeln!(script, "{input}{shell}{flags} -s{source} >\"$output\" 2>\"$diagnostic\"").unwrap(),
-        Mode::Exec => writeln!(script, "{input}/run/assistant-sandbox/agent{source} >\"$output\" 2>\"$diagnostic\"").unwrap(),
-        Mode::Desktop => writeln!(script, "{input}dbus-run-session -- /run/assistant-sandbox/agent --desktop{source} >\"$output\" 2>\"$diagnostic\"").unwrap(),
-        Mode::Work => writeln!(script, "{input}dbus-run-session -- /run/assistant-sandbox/agent --work{source} >\"$output\" 2>\"$diagnostic\"").unwrap(),
+        Mode::Exec => writeln!(script, "{input}dbus-run-session -- /run/assistant-sandbox/agent{source} >\"$output\" 2>\"$diagnostic\"").unwrap(),
     }
     script.push_str("code=$?\nbb sync\n");
     match machine {
