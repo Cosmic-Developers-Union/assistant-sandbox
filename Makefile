@@ -1,5 +1,7 @@
 PREFIX ?= $(HOME)/.local
-VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || printf dev)
+SDK_VERSION := $(shell sed -n 's/^version = "\([^"]*\)"$$/\1/p' rust/Cargo.toml)
+VERSION ?= $(shell git describe --tags --dirty --match "v$(SDK_VERSION)" 2>/dev/null || \
+	printf 'v%s-dev.%s' "$(SDK_VERSION)" "$$(git describe --always --dirty --match "v$(SDK_VERSION)" 2>/dev/null || printf local)")
 CLI_OUTPUT ?= assistant-sandbox
 NANO_OUTPUT ?= dist/assistant-nano$(shell go env GOEXE)
 GOLANGCI_LINT_VERSION := v2.14.0
@@ -78,7 +80,7 @@ nano-web:
 
 clean:
 	rm -f assistant-sandbox assistant-sandbox.exe
-	rm -rf dist
+	rm -rf dist sdk/python/build sdk/python/dist sdk/python/src/assistant_sandbox.egg-info sdk/typescript/dist
 
 lint: guest-assets native-go
 	golangci-lint run

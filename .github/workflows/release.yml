@@ -85,6 +85,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
+      - name: Check the tag matches the SDK version
+        run: test "$GITHUB_REF_NAME" = "v$(node -p 'require("./sdk/typescript/package.json").version')"
       - name: Require Test workflow success for this tag
         env:
           GH_TOKEN: ${{ github.token }}
@@ -139,9 +141,10 @@ jobs:
         run: |
           release=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" |
             jq -sc --arg tag "$RELEASE_TAG" 'map(.[]) | map(select(.tag_name == $tag))')
+          mapfile -t assets < <(awk '{print "dist/" $2}' dist/SHA256SUMS)
+          assets+=(dist/SHA256SUMS)
           if [ "$release" = '[]' ]; then
-            gh release create "$RELEASE_TAG" dist/assistant-sandbox-linux-amd64 dist/assistant-sandbox-windows-amd64.exe \
-              dist/assistant-sandbox-core-linux-amd64.bundle dist/assistant-sandbox-go-*.tar.gz dist/*.whl dist/*.tgz dist/SBOM.txt dist/SHA256SUMS \
+            gh release create "$RELEASE_TAG" "${assets[@]}" \
               --verify-tag --generate-notes --draft
           else
             if ! jq -e --arg tag "$RELEASE_TAG" '
@@ -150,8 +153,7 @@ jobs:
               echo "Refusing to modify an existing published release or ambiguous draft" >&2
               exit 1
             fi
-            gh release upload "$RELEASE_TAG" dist/assistant-sandbox-linux-amd64 dist/assistant-sandbox-windows-amd64.exe \
-              dist/assistant-sandbox-core-linux-amd64.bundle dist/assistant-sandbox-go-*.tar.gz dist/*.whl dist/*.tgz dist/SBOM.txt dist/SHA256SUMS --clobber
+            gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
           fi
       - name: Download and verify release in an empty directory
         env:

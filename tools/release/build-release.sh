@@ -10,26 +10,24 @@ output=$1
 version=$2
 mkdir -p "$output"
 output=$(cd "$output" && pwd)
-binary="$output/assistant-sandbox-linux-amd64"
-make build GOOS=linux GOARCH=amd64 VERSION="$version" CLI_OUTPUT="$binary"
-staging=$(mktemp -d "$output/.sdk.XXXXXX")
+staging=$(mktemp -d "$output/.release.XXXXXX")
 trap 'rm -rf "$staging"' EXIT
+binary="$staging/assistant-sandbox-linux-amd64"
+make build GOOS=linux GOARCH=amd64 VERSION="$version" CLI_OUTPUT="$binary"
 core_dir=rust/target/x86_64-unknown-linux-gnu/release
 python3 tools/pack-bundle.py "$staging/assistant-sandbox-core-linux-amd64.bundle" \
     "$core_dir/assistant-sandbox-guest-agent"
-tar -czf "$output/assistant-sandbox-go-linux-amd64.tar.gz" -C "$core_dir" libassistant_sandbox_go.a
+tar -czf "$staging/assistant-sandbox-go-linux-amd64.tar.gz" -C "$core_dir" libassistant_sandbox_go.a
 make sdk-packages SDK_OUTPUT="$staging" SDK_PYTHON="${SANDBOX_PACKAGING_PYTHON:-python3}"
-for package in "$staging"/*.bundle "$staging"/*.whl "$staging"/*.tgz; do
-    mv -- "$package" "$output/"
-done
-go version -m "$binary" > "$output/SBOM.txt"
+go version -m "$binary" > "$staging/SBOM.txt"
 {
     printf '\nRust SDK and guest agent dependencies\n'
     "${CARGO:-cargo}" tree --locked --workspace --manifest-path rust/Cargo.toml \
         --target x86_64-unknown-linux-gnu --edges normal
-} >> "$output/SBOM.txt"
+} >> "$staging/SBOM.txt"
 (
-  cd "$output"
+  cd "$staging"
   sha256sum assistant-sandbox-linux-amd64 assistant-sandbox-core-linux-amd64.bundle \
       assistant_sandbox-*.whl assistant-sandbox-*.tgz assistant-sandbox-go-linux-amd64.tar.gz SBOM.txt > SHA256SUMS
 )
+mv -- "$staging"/* "$output/"

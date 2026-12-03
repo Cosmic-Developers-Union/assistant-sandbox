@@ -28,16 +28,26 @@ esac
 
 CARGO_TARGET_DIR="$repository/rust/target"
 export CARGO_TARGET_DIR
-MATURIN_PEP517_ARGS=--locked "$python" -m pip wheel --no-deps --wheel-dir "$output" ./sdk/python
+sdk_version=$("${CARGO:-cargo}" metadata --locked --no-deps --format-version 1 --manifest-path rust/Cargo.toml |
+    "$python" -c 'import json, sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "assistant-sandbox-python"))')
+npm_version=$(node -p 'require("./sdk/typescript/package.json").version')
+if [ "$npm_version" != "$sdk_version" ]; then
+    echo "Rust and npm SDK versions differ (${sdk_version}, ${npm_version})" >&2
+    exit 1
+fi
+
+stage=$(mktemp -d "$output/.sdk.XXXXXX")
+trap 'rm -rf "$stage"' EXIT
+MATURIN_PEP517_ARGS=--locked "$python" -m pip wheel --no-deps --wheel-dir "$stage" ./sdk/python
 "${CARGO:-cargo}" build --release --locked --manifest-path rust/Cargo.toml --target "$target" -p assistant-sandbox-node
 npm ci --prefix sdk/typescript --ignore-scripts --no-audit --no-fund
+rm -rf sdk/typescript/dist
 npm run build --prefix sdk/typescript
 cp "rust/target/$target/release/$addon" sdk/typescript/dist/assistant_sandbox.node
 # Include the native target in the tarball name since npm uses only name/version.
-stage=$(mktemp -d "$output/.npm.XXXXXX")
-trap 'rm -rf "$stage"' EXIT
 npm pack ./sdk/typescript --pack-destination "$stage" --ignore-scripts
 for package in "$stage"/*.tgz; do
     name=$(basename "$package" .tgz)
     mv -- "$package" "$output/$name-$platform.tgz"
 done
+mv -- "$stage"/*.whl "$output/"
