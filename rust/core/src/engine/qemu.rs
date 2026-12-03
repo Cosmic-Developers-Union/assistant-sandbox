@@ -30,14 +30,6 @@ pub(super) fn run(
         stop,
     } = console;
     let mut host_diagnostics = diagnostics.try_clone()?;
-    let kernel_diagnostics = launch
-        .debug
-        .then(|| host_diagnostics.try_clone())
-        .transpose()?;
-    let qemu_diagnostics = launch
-        .debug
-        .then(|| host_diagnostics.try_clone())
-        .transpose()?;
     let started = Instant::now();
     let mut trace = |message: &str| {
         if launch.debug {
@@ -103,29 +95,14 @@ pub(super) fn run(
     )?;
 
     let terminal = launch.mode == Mode::Terminal;
-    let cpu = if cfg!(windows) && launch.debug {
-        std::env::var("ASSISTANT_SANDBOX_DIAG_CPU").unwrap_or_else(|_| "max".into())
-    } else {
-        "max".into()
-    };
-    let acceleration = if cfg!(windows)
-        && launch.debug
-        && std::env::var_os("ASSISTANT_SANDBOX_DIAG_SINGLE_TCG").is_some()
-    {
-        "tcg,thread=single"
-    } else {
-        "tcg"
-    };
     let mut command = Command::new(&program);
     command
         .current_dir(path)
         .args([
             "-machine",
-            "q35",
-            "-accel",
-            acceleration,
+            "q35,accel=tcg",
             "-cpu",
-            &cpu,
+            "max",
             "-m",
             &memory.to_string(),
             "-nodefaults",
@@ -150,14 +127,6 @@ pub(super) fn run(
         .stderr(Stdio::piped());
     if let Some(firmware) = firmware_path(&program) {
         command.arg("-L").arg(firmware);
-    }
-    if cfg!(windows) && launch.debug {
-        command.args([
-            "-trace",
-            "enable=virtio_serial_handle_control_message*",
-            "-trace",
-            "enable=virtio_console_flush_buf",
-        ]);
     }
     let stdout = Channel::add(&mut command, "output", terminal)?;
     if !terminal {
@@ -186,26 +155,12 @@ pub(super) fn run(
     let mut child = Machine::spawn(command)?;
     trace("QEMU started");
     let qemu_log = child.0.stderr.take().unwrap();
-    let qemu_log = thread::spawn(move || {
-        if let Some(output) = qemu_diagnostics {
-            let _ = copy_output(qemu_log, output);
-            Vec::new()
-        } else {
-            collect_log(qemu_log)
-        }
-    });
+    let qemu_log = thread::spawn(move || collect_log(qemu_log));
     let mut kernel_log_worker = None;
     let result = (|| {
         let until = Instant::now() + BOOT_TIMEOUT;
         let kernel_log = kernel_log.connect(&mut child.0, until, &stop)?;
-        kernel_log_worker = Some(thread::spawn(move || {
-            if let Some(output) = kernel_diagnostics {
-                let _ = copy_output(kernel_log, output);
-                Vec::new()
-            } else {
-                collect_log(kernel_log)
-            }
-        }));
+        kernel_log_worker = Some(thread::spawn(move || collect_log(kernel_log)));
         let stdout = stdout.connect(&mut child.0, until, &stop)?;
         let stderr = stderr.connect(&mut child.0, until, &stop)?;
         let mut control = BufReader::new(control.connect(&mut child.0, until, &stop)?);
@@ -257,14 +212,7 @@ pub(super) fn run(
                     }
                 });
             }
-            let status = loop {
-                let message = line(&mut control, &mut child.0, None, &stop)?;
-                if let Some(details) = message.strip_prefix("TRACE ").filter(|_| launch.debug) {
-                    trace(details);
-                } else {
-                    break message;
-                }
-            };
+            let status = line(&mut control, &mut child.0, None, &stop)?;
             let code = status
                 .strip_prefix("EXIT ")
                 .and_then(|code| code.parse::<u8>().ok())
@@ -470,6 +418,9 @@ impl Channel {
         loop {
             match self.0.accept() {
                 Ok((socket, _)) => {
+                    // Winsock accepts sockets in the listener's nonblocking mode.
+                    // The console workers require blocking reads.
+                    socket.set_nonblocking(false)?;
                     socket.set_nodelay(true)?;
                     return Ok(socket);
                 }

@@ -177,6 +177,8 @@ impl Relay {
     }
 
     fn insert(&self, id: u32, socket: TcpStream, pending: bool, http: bool) -> io::Result<()> {
+        // Accepted sockets can inherit nonblocking mode from their listener.
+        socket.set_nonblocking(false)?;
         socket.set_nodelay(true)?;
         socket.set_read_timeout(None)?;
         socket.set_write_timeout(Some(Duration::from_secs(3)))?;
