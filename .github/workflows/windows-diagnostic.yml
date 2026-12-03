@@ -1,0 +1,49 @@
+name: Windows diagnostic
+on:
+  workflow_dispatch:
+    inputs:
+      build_run:
+        description: Test run with a Windows CLI artifact
+        required: true
+permissions:
+  actions: read
+  contents: read
+jobs:
+  smoke:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@v4
+        with:
+          name: assistant-sandbox-windows-amd64
+          run-id: ${{ inputs.build_run }}
+          github-token: ${{ github.token }}
+      - shell: pwsh
+        run: |
+          @'
+          import subprocess
+          from pathlib import Path
+
+          binary = str(Path("assistant-sandbox-windows-amd64.exe").resolve())
+          checks = [
+              ("command", ["--debug", "-c", "uname -m", "--memory", "768m"], "x86_64"),
+              ("exec", ["exec", "--debug", "--memory", "768m", "printf sdk-ok"], "sdk-ok"),
+              ("nano", ["nano", "-c", "printf nano-ok"], "nano-ok"),
+          ]
+          for name, args, expected in checks:
+              print(f"Starting {name}", flush=True)
+              try:
+                  outcome = subprocess.run(
+                      [binary, *args], capture_output=True, text=True, encoding="utf-8",
+                      errors="replace", timeout=100,
+                  )
+              except subprocess.TimeoutExpired as error:
+                  print("stdout:", error.stdout, flush=True)
+                  print("stderr:", error.stderr, flush=True)
+                  raise
+              print(outcome.stdout, outcome.stderr, sep="\n", flush=True)
+              assert outcome.returncode == 0 and outcome.stdout.strip() == expected
+          '@ | python -u -
