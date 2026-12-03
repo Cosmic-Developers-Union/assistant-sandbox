@@ -142,7 +142,7 @@ pkg-config --exists python3
 node -e 'process.stdout.write("node-ok\n")'
 npm --version >/dev/null
 test -r /usr/include/node/node_api.h
-for tool in curl file jq less ssh unzip xz zip zstd; do
+for tool in curl file jq less ssh tree unzip xz zip zstd; do
     command -v "$tool" >/dev/null
 done
 git --version >/dev/null

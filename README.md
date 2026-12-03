@@ -12,7 +12,7 @@ make build
 ./assistant-sandbox --dir "$PWD" -c 'pwd; cat /etc/os-release; df -hT "$PWD"'
 ```
 
-默认进入 Bash，也可用 `--shell sh`。基础环境包含 Python（pip、venv 和开发头文件）、Node.js 与 npm，以及 GCC、G++、Make、pkg-config、TinyCC、Git、curl、SSH 客户端和 `ps`、`top` 等常用工具。用 `--no-pty --session` 从标准输入执行连续命令。
+默认进入 Bash，也可用 `--shell sh`。基础环境包含 Python（pip、venv 和开发头文件）、Node.js 与 npm，以及 GCC、G++、Make、pkg-config、TinyCC、Git、curl、SSH 客户端和 `tree`、`ps`、`top` 等常用工具。用 `--no-pty --session` 从标准输入执行连续命令。
 
 `exec` 在同一客体内并发执行最多八段 Bash 脚本。每段脚本单独流式输出，多段脚本的输出带命令编号。单条命令的 stdout 或 stderr 超过 64 KiB 时，`exec` 返回失败状态。
 

@@ -13,7 +13,7 @@ esac
 export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-1764547200}"
 packages=bash,build-essential,busybox-static,ca-certificates,curl,file,git,iproute2,jq,less
 packages="$packages,nodejs,npm,openssh-client,pkgconf,procps,python3,python3-dev,python3-pip,python3-venv"
-packages="$packages,tcc,unzip,xz-utils,zip,zstd"
+packages="$packages,tcc,tree,unzip,xz-utils,zip,zstd"
 packages="$packages,dbus-x11,firefox-esr,fonts-dejavu,imagemagick,mousepad,openbox,xauth,xdotool,xterm,tigervnc-standalone-server"
 mmdebstrap --mode=fakechroot --variant=minbase --architectures="$arch" --components=main \
     --dpkgopt='force-unsafe-io' \
