@@ -233,8 +233,13 @@ pub(super) fn run(
             let result = worker
                 .join()
                 .map_err(|_| io::Error::other("QEMU console copy stopped"))?;
-            if outcome.is_ok() {
-                result?;
+            // QEMU's Windows sockets can reset when the VM powers off
+            // normally. The guest has already reported its exit status.
+            if let Err(error) = result
+                && outcome.is_ok()
+                && (!cfg!(windows) || error.kind() != io::ErrorKind::ConnectionReset)
+            {
+                return Err(error);
             }
         }
         outcome

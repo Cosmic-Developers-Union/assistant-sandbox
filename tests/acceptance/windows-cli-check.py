@@ -7,7 +7,7 @@ import sys
 from tempfile import TemporaryFile
 
 
-def check(binary, arguments, expected, *, expected_stderr=None):
+def check(binary, arguments, expected, *, expected_code=0, expected_stderr=None):
     print(f"Running {arguments!r}", flush=True)
     with TemporaryFile() as output, TemporaryFile() as diagnostics:
         try:
@@ -25,7 +25,9 @@ def check(binary, arguments, expected, *, expected_stderr=None):
             for data, destination in ((stdout, sys.stdout), (stderr, sys.stderr)):
                 if data:
                     print(data.decode("utf-8", errors="replace").rstrip("\n"), file=destination, flush=True)
-        assert (result.returncode, stdout.strip()) == (0, expected)
+        assert (result.returncode, stdout.strip()) == (expected_code, expected), (
+            result.returncode, stdout, stderr
+        )
         if expected_stderr is not None:
             assert expected_stderr in stderr, stderr
 
@@ -34,8 +36,9 @@ if __name__ == "__main__":
     binary = Path(sys.argv[1]).resolve(strict=True)
     check(
         binary,
-        ["--debug", "-c", "sleep 1; uname -m; printf stderr-ok >&2", "--memory", "768m"],
+        ["--debug", "-c", "sleep 1; uname -m; printf stderr-ok >&2; exit 7", "--memory", "768m"],
         b"x86_64",
+        expected_code=7,
         expected_stderr=b"stderr-ok",
     )
     check(binary, ["exec", "--memory", "768m", "printf sdk-ok"], b"sdk-ok")
