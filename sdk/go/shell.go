@@ -1,51 +1,61 @@
 package sandbox
 
+/*
+#include "assistant_sandbox.h"
+#include <stdlib.h>
+*/
+import "C"
+
 import (
 	"context"
-	"errors"
-	"sync"
+	"runtime"
+	"unsafe"
 )
 
-// ShellSession owns one Bash interpreter inside a sandbox.
 type ShellSession struct {
-	ID      uint64
-	sandbox *Sandbox
-	lock    sync.Mutex
-	closed  bool
+	ID     uint64
+	handle *C.AsbShell
 }
 
+// OpenShell starts a persistent Bash session inside the sandbox.
 func (s *Sandbox) OpenShell(ctx context.Context) (*ShellSession, error) {
-	var opened struct {
-		Session uint64 `json:"session"`
-	}
-	if err := s.call(ctx, "shell_open", map[string]any{}, &opened); err != nil {
+	handle, err := waitingCall(ctx, func(timeout C.uint64_t) (*C.AsbShell, error) {
+		defer runtime.KeepAlive(s)
+		var handle *C.AsbShell
+		err := bindingError(C.asb_sandbox_open_shell(s.handle, timeout, &handle))
+		return handle, err
+	}, func(handle *C.AsbShell) { C.asb_free_shell(handle) })
+	if err != nil {
 		return nil, err
 	}
-	return &ShellSession{ID: opened.Session, sandbox: s}, nil
+	shell := &ShellSession{ID: uint64(C.asb_shell_id(handle)), handle: handle}
+	runtime.AddCleanup(shell, func(handle *C.AsbShell) { C.asb_free_shell(handle) }, handle)
+	return shell, nil
 }
 
-// Run queues a script in this interpreter and returns its output and exit events.
 func (s *ShellSession) Run(script string, options ExecOptions) (*Execution, error) {
-	s.lock.Lock()
-	defer s.lock.Unlock()
-	if s.closed {
-		return nil, errors.New("shell session is closed")
+	defer runtime.KeepAlive(s)
+	text, timeout, limit, err := executionOptions(script, options)
+	if err != nil {
+		return nil, err
 	}
-	return s.sandbox.execute(s.ID, script, options)
+	defer C.free(unsafe.Pointer(text))
+	var handle *C.AsbExecution
+	if err := bindingError(C.asb_shell_run(s.handle, text, timeout, limit, &handle)); err != nil {
+		return nil, err
+	}
+	return execution(handle), nil
 }
 
-// Interrupt stops an execution running or queued in this shell.
-func (s *ShellSession) Interrupt(id uint64) error { return s.sandbox.Cancel(id) }
+func (s *ShellSession) Interrupt(id uint64) error {
+	defer runtime.KeepAlive(s)
+	return bindingError(C.asb_shell_interrupt(s.handle, C.uint64_t(id)))
+}
 
 func (s *ShellSession) Close(ctx context.Context) error {
-	s.lock.Lock()
-	defer s.lock.Unlock()
-	if s.closed {
-		return nil
-	}
-	if err := s.sandbox.call(ctx, "shell_close", map[string]any{"session": s.ID}, nil); err != nil {
-		return err
-	}
-	s.closed = true
-	return nil
+	_, err := waitingCall(ctx, func(timeout C.uint64_t) (struct{}, error) {
+		defer runtime.KeepAlive(s)
+		return struct{}{}, bindingError(C.asb_shell_close(s.handle, timeout))
+	}, nil)
+	return err
 }

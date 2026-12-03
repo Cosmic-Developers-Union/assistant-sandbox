@@ -1,9 +1,17 @@
 # Go SDK
 
-[最小示例](examples/shell/main.go) 启动一个 sandbox，在同一个 Bash 中执行两次命令，最后销毁客体。构建 CLI 后，在仓库根目录运行以下命令。
+Go SDK 使用 cgo 调用 Rust 静态库。在仓库根目录运行 `make build` 后，可以用内嵌的客体镜像运行[示例](examples/shell/main.go)。
 
 ```sh
 go run ./sdk/go/examples/shell ./assistant-sandbox
 ```
 
-输出为 `hello from /tmp`。参数也可以用发布的 `assistant-sandbox-core-linux-amd64.bundle`。
+示例在同一个 Bash 中执行两次命令，输出 `hello from /tmp`，随后销毁客体。
+
+其他 Go 模块可以导入 `github.com/Cosmic-Developers-Union/assistant-sandbox/sdk/go`。解压与模块版本及宿主平台相符的 `assistant-sandbox-go-*.tar.gz`，然后将静态库目录加入链接器搜索路径。
+
+```sh
+CGO_ENABLED=1 CGO_LDFLAGS="-L/absolute/path/to/library" go build ./...
+```
+
+Linux amd64 可使用发布的 `assistant-sandbox-core-linux-amd64.bundle`。Windows amd64 使用发布的 Windows CLI 作为镜像来源，使用 MinGW-w64 GCC 链接静态库。

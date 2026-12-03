@@ -1,5 +1,5 @@
 [workspace]
-members = ["core", "guest-agent", "protocol"]
+members = ["core", "guest-agent", "protocol", "bindings/go", "bindings/python", "bindings/node"]
 resolver = "3"
 
 [workspace.package]

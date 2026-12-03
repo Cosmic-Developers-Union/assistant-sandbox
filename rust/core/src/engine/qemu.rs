@@ -11,8 +11,7 @@ use std::{
 use assistant_sandbox_protocol::{Launch, Mode};
 
 use crate::{
-    archive, assets::Assets, boot, collect_log, copy_output, invalid, network::Network, stopped,
-    workspace,
+    archive, assets::Assets, boot, collect_log, copy_output, invalid, network::Network, workspace,
 };
 
 const BOOT_TIMEOUT: Duration = Duration::from_secs(45);
@@ -22,7 +21,15 @@ pub(super) fn run(
     launch: &Launch,
     memory: u32,
     scratch: &Path,
+    console: crate::runtime::GuestIo,
 ) -> io::Result<i32> {
+    let crate::runtime::GuestIo {
+        input: mut host_input,
+        output: host_output,
+        diagnostics,
+        stop,
+    } = console;
+    let mut host_diagnostics = diagnostics.try_clone()?;
     let workspace = launch
         .directory
         .as_deref()
@@ -137,14 +144,14 @@ pub(super) fn run(
     let mut kernel_log_worker = None;
     let result = (|| {
         let until = Instant::now() + BOOT_TIMEOUT;
-        let kernel_log = kernel_log.connect(&mut child.0, until)?;
+        let kernel_log = kernel_log.connect(&mut child.0, until, &stop)?;
         kernel_log_worker = Some(thread::spawn(move || collect_log(kernel_log)));
-        let stdout = stdout.connect(&mut child.0, until)?;
-        let stderr = stderr.connect(&mut child.0, until)?;
-        let mut control = BufReader::new(control.connect(&mut child.0, until)?);
-        let apt = archive.connect(&mut child.0, until)?;
+        let stdout = stdout.connect(&mut child.0, until, &stop)?;
+        let stderr = stderr.connect(&mut child.0, until, &stop)?;
+        let mut control = BufReader::new(control.connect(&mut child.0, until, &stop)?);
+        let apt = archive.connect(&mut child.0, until, &stop)?;
         if let (Some(share), Some(workspace), Some(secret)) = (share, workspace, share_token) {
-            let socket = share.connect(&mut child.0, until)?;
+            let socket = share.connect(&mut child.0, until, &stop)?;
             let read_only = launch.read_only;
             thread::spawn(move || {
                 workspace::serve(authenticate(socket, &secret)?, workspace, read_only)
@@ -153,7 +160,7 @@ pub(super) fn run(
         if let (Some(network), Some(channel), Some(secret)) =
             (network, network_channel, network_token)
         {
-            let socket = channel.connect(&mut child.0, until)?;
+            let socket = channel.connect(&mut child.0, until, &stop)?;
             thread::spawn(move || {
                 let socket = authenticate(socket, &secret)?;
                 let output = socket.try_clone()?;
@@ -164,37 +171,40 @@ pub(super) fn run(
             Some(stdout.try_clone()?)
         } else {
             input
-                .map(|channel| channel.connect(&mut child.0, until))
+                .map(|channel| channel.connect(&mut child.0, until, &stop))
                 .transpose()?
         };
         thread::spawn(|| archive::serve(apt));
-        let output = thread::spawn(|| copy_output(stdout, io::stdout().lock()));
-        let diagnostics = thread::spawn(|| copy_output(stderr, io::stderr()));
+        let output = thread::spawn(|| copy_output(stdout, host_output));
+        let diagnostics = thread::spawn(|| copy_output(stderr, diagnostics));
 
         control
             .get_ref()
             .set_read_timeout(Some(Duration::from_millis(200)))?;
         let outcome = (|| {
-            if line(&mut control, &mut child.0, Some(until))? != "READY" {
+            if line(&mut control, &mut child.0, Some(until), &stop)? != "READY" {
                 return Err(io::Error::other("QEMU guest did not become ready"));
             }
             if let Some(mut input) = input {
                 thread::spawn(move || {
                     if terminal {
-                        let _ = io::copy(&mut io::stdin().lock(), &mut input);
+                        let _ = io::copy(&mut host_input, &mut input);
                         let _ = input.shutdown(Shutdown::Write);
                     } else {
-                        let _ = send_input(io::stdin().lock(), &mut input);
+                        let _ = send_input(host_input, &mut input);
                     }
                 });
             }
-            let status = line(&mut control, &mut child.0, None)?;
+            let status = line(&mut control, &mut child.0, None, &stop)?;
             let code = status
                 .strip_prefix("EXIT ")
                 .and_then(|code| code.parse::<u8>().ok())
                 .ok_or_else(|| io::Error::other("invalid QEMU guest exit status"))?;
             let deadline = Instant::now() + Duration::from_secs(5);
-            while child.0.try_wait()?.is_none() && Instant::now() < deadline && !stopped() {
+            while child.0.try_wait()?.is_none()
+                && Instant::now() < deadline
+                && !stop.load(std::sync::atomic::Ordering::Relaxed)
+            {
                 thread::sleep(Duration::from_millis(10));
             }
             Ok(i32::from(code))
@@ -224,7 +234,7 @@ pub(super) fn run(
             if let Err(error) = result {
                 return Err(io::Error::other(format!("{error}\n{}", details.trim_end())));
             }
-            eprint!("{details}");
+            host_diagnostics.write_all(details.as_bytes())?;
         }
     }
     result
@@ -379,7 +389,12 @@ impl Channel {
         Ok(Self(socket))
     }
 
-    fn connect(self, child: &mut Child, deadline: Instant) -> io::Result<TcpStream> {
+    fn connect(
+        self,
+        child: &mut Child,
+        deadline: Instant,
+        stop: &std::sync::atomic::AtomicBool,
+    ) -> io::Result<TcpStream> {
         loop {
             match self.0.accept() {
                 Ok((socket, _)) => {
@@ -389,7 +404,10 @@ impl Channel {
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
                 Err(error) => return Err(error),
             }
-            if stopped() || Instant::now() >= deadline || child.try_wait()?.is_some() {
+            if stop.load(std::sync::atomic::Ordering::Relaxed)
+                || Instant::now() >= deadline
+                || child.try_wait()?.is_some()
+            {
                 return Err(io::Error::other("QEMU did not connect its console"));
             }
             thread::sleep(Duration::from_millis(5));
@@ -401,6 +419,7 @@ fn line(
     reader: &mut BufReader<TcpStream>,
     child: &mut Child,
     deadline: Option<Instant>,
+    stop: &std::sync::atomic::AtomicBool,
 ) -> io::Result<String> {
     let mut data = Vec::new();
     loop {
@@ -425,7 +444,7 @@ fn line(
                 ) => {}
             _ => return Err(io::Error::other("invalid QEMU control message")),
         }
-        if stopped()
+        if stop.load(std::sync::atomic::Ordering::Relaxed)
             || deadline.is_some_and(|end| Instant::now() >= end)
             || child.try_wait()?.is_some()
         {

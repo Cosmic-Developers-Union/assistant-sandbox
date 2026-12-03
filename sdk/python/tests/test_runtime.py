@@ -1,12 +1,17 @@
 import os
 from unittest import TestCase, main
 
-from assistant_sandbox import Runtime
+from assistant_sandbox import Options, Runtime
 
 
 class RuntimeTest(TestCase):
+    def test_run_streams_stdin_and_returns_status(self):
+        runtime = Runtime(os.environ["ASSISTANT_SANDBOX_BUNDLE"])
+        result = runtime.run(options=Options(mode="script", memory_mib=768), input=b"printf stdin-ok; exit 4")
+        self.assertEqual((result.returncode, result.stdout), (4, b"stdin-ok"))
+
     def test_parallel_session(self):
-        with Runtime(os.environ["ASSISTANT_SANDBOX_BUNDLE"]).create() as session:
+        with Runtime(os.environ["ASSISTANT_SANDBOX_BUNDLE"]).create(Options(memory_mib=768)) as session:
             slow = session.exec("printf ready; sleep 30")
             self.assertEqual(slow.next(timeout=5).data, b"ready")
             fast = session.exec("printf fast; printf '\\000\\377' >&2; exit 7")
@@ -22,7 +27,7 @@ class RuntimeTest(TestCase):
             self.assertEqual(slow.next(timeout=5).outcome.type, "cancelled")
 
     def test_stateful_shell_and_desktop(self):
-        with Runtime(os.environ["ASSISTANT_SANDBOX_BUNDLE"]).create() as sandbox:
+        with Runtime(os.environ["ASSISTANT_SANDBOX_BUNDLE"]).create(Options(memory_mib=768)) as sandbox:
             with sandbox.open_shell() as shell:
                 self.assertEqual(list(shell.run("cd /tmp; export STATE=python"))[-1].outcome.code, 0)
                 events = list(shell.run("printf '%s %s' \"$PWD\" \"$STATE\""))
@@ -30,6 +35,11 @@ class RuntimeTest(TestCase):
             desktop = sandbox.desktop()
             try:
                 self.assertTrue(desktop.frame().startswith(b"\x89PNG\r\n\x1a\n"))
+                vnc = desktop.open_vnc()
+                try:
+                    self.assertTrue(vnc.read().startswith(b"RFB "))
+                finally:
+                    vnc.close()
             finally:
                 desktop.close()
 

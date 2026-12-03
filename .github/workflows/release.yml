@@ -17,13 +17,18 @@ jobs:
           go-version-file: go.mod
       - uses: ./.github/actions/guest-images
       - run: |
-          rustup target add x86_64-pc-windows-msvc
-          cargo install --locked cargo-xwin
+          rustup target add x86_64-pc-windows-gnu
+          sudo apt-get update
+          sudo apt-get install -y gcc-mingw-w64-x86-64-posix
           make windows VERSION="${GITHUB_REF_NAME}"
+          tar -czf dist/assistant-sandbox-go-windows-amd64.tar.gz \
+            -C rust/target/x86_64-pc-windows-gnu/release libassistant_sandbox_go.a
       - uses: actions/upload-artifact@v4
         with:
           name: release-windows-amd64
-          path: dist/assistant-sandbox-windows-amd64.exe
+          path: |
+            dist/assistant-sandbox-windows-amd64.exe
+            dist/assistant-sandbox-go-windows-amd64.tar.gz
           compression-level: 0
 
   windows-verify:
@@ -32,6 +37,9 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
@@ -43,6 +51,21 @@ jobs:
           $version = & .\assistant-sandbox-windows-amd64.exe --version
           if ($LASTEXITCODE -ne 0 -or $version -ne "assistant-sandbox $env:GITHUB_REF_NAME") { throw "Incorrect Windows release version" }
           ./tests/acceptance/windows-standard-user.ps1 .\assistant-sandbox-windows-amd64.exe
+      - name: Build and verify Windows native SDK packages
+        shell: bash
+        run: |
+          sh tools/release/build-sdk-packages.sh dist/sdk python
+          ASSISTANT_SANDBOX_BUNDLE="$(pwd -W)/assistant-sandbox-windows-amd64.exe"
+          export ASSISTANT_SANDBOX_BUNDLE
+          python -m pip install --no-deps dist/sdk/*.whl
+          python -m unittest discover -s sdk/python/tests
+          npm test --prefix sdk/typescript
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows-sdk
+          path: |
+            dist/sdk/*.whl
+            dist/sdk/*.tgz
 
   release:
     runs-on: ubuntu-latest
@@ -96,13 +119,17 @@ jobs:
         with:
           name: release-windows-amd64
           path: dist
-      - name: Include the verified Windows executable
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-windows-sdk
+          path: dist
+      - name: Include the verified Windows builds
         run: |
           go version -m dist/assistant-sandbox-windows-amd64.exe >> dist/SBOM.txt
           cargo tree --locked --workspace --manifest-path rust/Cargo.toml --target x86_64-pc-windows-msvc --edges normal >> dist/SBOM.txt
           cd dist
           sed -i '/  SBOM.txt$/d' SHA256SUMS
-          sha256sum assistant-sandbox-windows-amd64.exe SBOM.txt >> SHA256SUMS
+          sha256sum -- assistant-sandbox-windows-amd64.exe assistant-sandbox-go-windows-amd64.tar.gz *-win_amd64.whl *-win32-x64.tgz SBOM.txt >> SHA256SUMS
       - name: Prepare draft release
         shell: bash
         env:
@@ -114,7 +141,7 @@ jobs:
             jq -sc --arg tag "$RELEASE_TAG" 'map(.[]) | map(select(.tag_name == $tag))')
           if [ "$release" = '[]' ]; then
             gh release create "$RELEASE_TAG" dist/assistant-sandbox-linux-amd64 dist/assistant-sandbox-windows-amd64.exe \
-              dist/assistant-sandbox-core-linux-amd64.bundle dist/*.whl dist/*.tgz dist/SBOM.txt dist/SHA256SUMS \
+              dist/assistant-sandbox-core-linux-amd64.bundle dist/assistant-sandbox-go-*.tar.gz dist/*.whl dist/*.tgz dist/SBOM.txt dist/SHA256SUMS \
               --verify-tag --generate-notes --draft
           else
             if ! jq -e --arg tag "$RELEASE_TAG" '
@@ -124,7 +151,7 @@ jobs:
               exit 1
             fi
             gh release upload "$RELEASE_TAG" dist/assistant-sandbox-linux-amd64 dist/assistant-sandbox-windows-amd64.exe \
-              dist/assistant-sandbox-core-linux-amd64.bundle dist/*.whl dist/*.tgz dist/SBOM.txt dist/SHA256SUMS --clobber
+              dist/assistant-sandbox-core-linux-amd64.bundle dist/assistant-sandbox-go-*.tar.gz dist/*.whl dist/*.tgz dist/SBOM.txt dist/SHA256SUMS --clobber
           fi
       - name: Download and verify release in an empty directory
         env:

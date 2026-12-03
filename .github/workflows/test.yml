@@ -82,8 +82,9 @@ jobs:
           go-version-file: go.mod
       - uses: ./.github/actions/guest-images
       - run: |
-          rustup target add x86_64-pc-windows-msvc
-          cargo install --locked cargo-xwin
+          rustup target add x86_64-pc-windows-gnu
+          sudo apt-get update
+          sudo apt-get install -y gcc-mingw-w64-x86-64-posix
           make windows
       - uses: actions/upload-artifact@v4
         with:
@@ -97,6 +98,9 @@ jobs:
     needs: windows-build
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
@@ -113,6 +117,15 @@ jobs:
           $out = & $cli nano -c 'echo nano-ok > test; cat test'
           if ($LASTEXITCODE -ne 0 -or $out -ne 'nano-ok') { throw "Nano failed" }
           ./tests/acceptance/windows-standard-user.ps1 $cli
+      - name: Build and verify Windows native SDK packages
+        shell: bash
+        run: |
+          sh tools/release/build-sdk-packages.sh dist/sdk python
+          ASSISTANT_SANDBOX_BUNDLE="$(pwd -W)/assistant-sandbox-windows-amd64.exe"
+          export ASSISTANT_SANDBOX_BUNDLE
+          python -m pip install --no-deps dist/sdk/*.whl
+          python -m unittest discover -s sdk/python/tests
+          npm test --prefix sdk/typescript
 
   source-portability:
     runs-on: ubuntu-latest
@@ -136,4 +149,4 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - run: GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }} CGO_ENABLED=0 go build ./...
+      - run: GOOS=${{ matrix.goos }} GOARCH=${{ matrix.goarch }} make nano

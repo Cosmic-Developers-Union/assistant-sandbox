@@ -13,6 +13,7 @@ cd "$directory"
 for asset in \
   assistant-sandbox-linux-amd64 \
   assistant-sandbox-core-linux-amd64.bundle \
+  assistant-sandbox-go-linux-amd64.tar.gz \
   assistant_sandbox-*.whl \
   assistant-sandbox-*.tgz \
   SBOM.txt \
@@ -26,8 +27,10 @@ done
 sha256sum -c SHA256SUMS
 grep -q 'assistant-sandbox' SBOM.txt
 
+tar -tzf assistant-sandbox-go-linux-amd64.tar.gz | grep -x libassistant_sandbox_go.a
 file assistant-sandbox-linux-amd64 | grep -F 'ELF 64-bit LSB executable, x86-64'
 if [ -f assistant-sandbox-windows-amd64.exe ]; then
+  tar -tzf assistant-sandbox-go-windows-amd64.tar.gz | grep -x libassistant_sandbox_go.a
   grep -F '  assistant-sandbox-windows-amd64.exe' SHA256SUMS >/dev/null
   file assistant-sandbox-windows-amd64.exe | grep -E 'PE32\+ executable.*x86-64'
 fi

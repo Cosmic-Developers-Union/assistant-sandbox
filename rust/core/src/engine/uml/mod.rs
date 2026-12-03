@@ -17,7 +17,7 @@ use std::{
 
 use assistant_sandbox_protocol::{Launch, Mode};
 
-use crate::{archive, assets::Assets, boot, collect_log, copy_output, stopped, workspace};
+use crate::{archive, assets::Assets, boot, collect_log, copy_output, workspace};
 
 use self::{block::Disk, migration::Migration};
 
@@ -26,7 +26,15 @@ pub(super) fn run(
     launch: &Launch,
     memory: u32,
     scratch: &Path,
+    console: crate::runtime::GuestIo,
 ) -> io::Result<i32> {
+    let crate::runtime::GuestIo {
+        input: mut host_input,
+        output: host_output,
+        diagnostics,
+        stop,
+    } = console;
+    let mut host_diagnostics = diagnostics.try_clone()?;
     let network = crate::network::Network::open(launch)?;
     let root = Disk::root(assets.root()?)?;
     let template = assets.unpack("system", 32 << 20)?;
@@ -146,12 +154,12 @@ pub(super) fn run(
     }
     if let Some(mut input) = input {
         thread::spawn(move || {
-            let _ = io::copy(&mut io::stdin().lock(), &mut input);
+            let _ = io::copy(&mut host_input, &mut input);
             let _ = input.shutdown(Shutdown::Write);
         });
     }
-    let output = thread::spawn(move || copy_output(stdout, io::stdout().lock()));
-    let diagnostics = thread::spawn(move || copy_output(stderr, io::stderr()));
+    let output = thread::spawn(move || copy_output(stdout, host_output));
+    let diagnostics = thread::spawn(move || copy_output(stderr, diagnostics));
     if let Err(error) = ready(&mut boot, migration) {
         child.kill();
         let log = kernel_log.join().unwrap_or_default();
@@ -162,7 +170,7 @@ pub(super) fn run(
         return Err(error);
     }
     let status = loop {
-        if stopped() {
+        if stop.load(std::sync::atomic::Ordering::Relaxed) {
             child.kill();
             break 130;
         }
@@ -189,7 +197,7 @@ pub(super) fn run(
     }
     let log = kernel_log.join().unwrap_or_default();
     if launch.debug {
-        io::stderr().write_all(&log)?;
+        host_diagnostics.write_all(&log)?;
     }
     Ok(status)
 }

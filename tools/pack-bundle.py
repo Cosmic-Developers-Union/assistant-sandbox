@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Append the unchanged Debian image frames and the Rust runner to one artifact."""
+"""Append the guest kernel, agent, and Debian image to an artifact."""
 
 import argparse
 import json
@@ -9,7 +9,7 @@ import shutil
 import struct
 
 
-def pack(output: Path, core: Path, agent: Path, qemu: Path | None = None) -> None:
+def pack(output: Path, agent: Path, qemu: Path | None = None) -> None:
     root = Path(__file__).resolve().parent.parent / "guest" / "hostroot"
     parts = sorted(root.glob("uml-debian-amd64.qcow2.zst.part*"))
     if not parts:
@@ -20,7 +20,6 @@ def pack(output: Path, core: Path, agent: Path, qemu: Path | None = None) -> Non
         raise ValueError("missing Debian image size")
     size = int(size_match[1])
     sources = {
-        "core": [core],
         "agent": [agent],
         "kernel": [root / "uml-kernel-amd64.zst"],
         "qemu_kernel": [root / "qemu-kernel-amd64.zst"],
@@ -54,11 +53,10 @@ def pack(output: Path, core: Path, agent: Path, qemu: Path | None = None) -> Non
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
-    parser.add_argument("core", type=Path)
     parser.add_argument("agent", type=Path)
     parser.add_argument("--qemu", type=Path)
     config = parser.parse_args()
-    pack(config.output, config.core, config.agent, config.qemu)
+    pack(config.output, config.agent, config.qemu)
 
 
 if __name__ == "__main__":

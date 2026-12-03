@@ -5,6 +5,7 @@ from .host import Host, HostSandbox
 from .runtime import (
     Desktop,
     DesktopAction,
+    Completed,
     Event,
     Execution,
     Outcome,
@@ -14,11 +15,13 @@ from .runtime import (
     SandboxError,
     Session,
     ShellSession,
+    Vnc,
 )
 
 __all__ = [
     "Desktop",
     "DesktopAction",
+    "Completed",
     "Event",
     "Execution",
     "Host",
@@ -32,4 +35,5 @@ __all__ = [
     "SandboxError",
     "Session",
     "ShellSession",
+    "Vnc",
 ]

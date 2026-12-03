@@ -16,11 +16,9 @@ staging=$(mktemp -d "$output/.sdk.XXXXXX")
 trap 'rm -rf "$staging"' EXIT
 core_dir=rust/target/x86_64-unknown-linux-gnu/release
 python3 tools/pack-bundle.py "$staging/assistant-sandbox-core-linux-amd64.bundle" \
-    "$core_dir/assistant-sandbox-core" "$core_dir/assistant-sandbox-guest-agent"
-"${SANDBOX_PACKAGING_PYTHON:-python3}" -m pip wheel --no-deps --wheel-dir "$staging" ./sdk/python
-npm ci --prefix sdk/typescript --ignore-scripts --no-audit --no-fund
-npm run build --prefix sdk/typescript
-npm pack ./sdk/typescript --pack-destination "$staging" --ignore-scripts
+    "$core_dir/assistant-sandbox-guest-agent"
+tar -czf "$output/assistant-sandbox-go-linux-amd64.tar.gz" -C "$core_dir" libassistant_sandbox_go.a
+make sdk-packages SDK_OUTPUT="$staging" SDK_PYTHON="${SANDBOX_PACKAGING_PYTHON:-python3}"
 for package in "$staging"/*.bundle "$staging"/*.whl "$staging"/*.tgz; do
     mv -- "$package" "$output/"
 done
@@ -33,5 +31,5 @@ go version -m "$binary" > "$output/SBOM.txt"
 (
   cd "$output"
   sha256sum assistant-sandbox-linux-amd64 assistant-sandbox-core-linux-amd64.bundle \
-      assistant_sandbox-*.whl assistant-sandbox-*.tgz SBOM.txt > SHA256SUMS
+      assistant_sandbox-*.whl assistant-sandbox-*.tgz assistant-sandbox-go-linux-amd64.tar.gz SBOM.txt > SHA256SUMS
 )

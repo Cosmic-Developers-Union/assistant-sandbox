@@ -32,11 +32,11 @@ make build
 
 Nano 为 Windows、macOS、Linux 和 Web 提供 Bash 兼容解释器、内置命令和虚拟文件系统。Nano 可以在各端运行同一套脚本和文件操作。`make nano` 生成独立的 `dist/assistant-nano`，构建只需要 Go。`make nano-web` 生成 `dist/nano-web`，通过 localhost 或 HTTPS 提供该目录即可打开浏览器终端。页面可将工作区快照保存到浏览器存储。
 
-Windows amd64 构建使用 `make windows`。在 Linux 构建机安装 `cargo-xwin`、Clang、LLVM、7-Zip 与 `x86_64-pc-windows-msvc` Rust target 后，产物位于 `dist/assistant-sandbox-windows-amd64.exe`。Windows 和 Linux 的 QEMU 路线支持 `--dir`、`--read-only` 和 QCOW2。Windows 可执行文件内置 [QEMU 运行文件](https://qemu.weilnetz.de/w64/2026/)。
+Windows amd64 构建使用 `make windows`。在 Linux 构建机安装 MinGW-w64 GCC、7-Zip 和 `x86_64-pc-windows-gnu` Rust target 后，产物位于 `dist/assistant-sandbox-windows-amd64.exe`。Windows 和 Linux 的 QEMU 路线支持 `--dir`、`--read-only` 和 QCOW2。Windows 可执行文件内置 [QEMU 运行文件](https://qemu.weilnetz.de/w64/2026/)。
 
 ## SDK
 
-Rust 核心负责客体启动、并发执行、工作区和 QCOW2。Go、Python、TypeScript SDK 共用同一核心和版本化会话协议，CLI 通过 Go SDK 使用它。SDK 通过 `Create`、`create` 创建客体，通过 `Destroy`、`destroy` 销毁客体。构建时从 Rust 生成三种语言的会话配置类型和协议版本。
+Rust 核心持有 `Sandbox`、`ShellSession` 和 `Execution`，并负责客体启动、并发执行、工作区和 QCOW2。Go 通过 cgo 调用 C ABI，Python 加载 PyO3 扩展，TypeScript 加载 Node-API 模块。CLI 通过 Go SDK 静态链接同一 Rust 核心。
 
 | SDK | 入口 | 最小示例 |
 | --- | --- | --- |
@@ -44,11 +44,11 @@ Rust 核心负责客体启动、并发执行、工作区和 QCOW2。Go、Python�
 | Python | `assistant_sandbox.Runtime` | [Python](sdk/python/README.md) |
 | TypeScript | `import { Runtime } from "assistant-sandbox"`（Node.js 22+） | [TypeScript](sdk/typescript/README.md) |
 
-三个 SDK 接收相同的核心包路径，例如发布产物 `assistant-sandbox-core-linux-amd64.bundle`。`make build` 生成的独立 CLI 也包含同一个核心包，可用于本地开发。
+三个 SDK 接收客体镜像路径。Linux 可以使用发布的 `assistant-sandbox-core-linux-amd64.bundle`，也可以直接读取独立 CLI 内嵌的镜像。Windows SDK 从 Windows CLI 读取客体镜像和内嵌 QEMU。
 
 三个示例都在同一个 Bash 中执行两次命令。第一次设置目录和变量，第二次打印 `hello from /tmp`。
 
-`make release` 生成 CLI、独立核心包、Python wheel 和 npm 包。构建发行包还需要 pip 和 Node.js。Go 模块随同一源码标签分发。
+`make release` 生成 Linux amd64 CLI、客体镜像、Go 静态库、Python wheel 和 npm 包。Windows amd64 的 CLI 及原生 SDK 由标签工作流构建。
 
 连续 Bash 会话可通过 Go 的 `OpenShell`、Python 的 `open_shell` 或 TypeScript 的 `openShell` 打开。会话内多次执行共享目录、变量和函数。三个 SDK 均可在同一 sandbox 上操作桌面并获取截图。
 
@@ -60,11 +60,11 @@ Rust 核心负责客体启动、并发执行、工作区和 QCOW2。Go、Python�
 
 | 路径 | 内容 |
 | --- | --- |
-| `rust/` | Cargo workspace，包含运行时核心、客体代理和会话协议 |
+| `rust/` | Cargo workspace，包含运行时核心、客体代理、会话协议和三种原生绑定 |
 | `sdk/` | Go、Python、TypeScript 的 SDK、测试和示例 |
 | `cmd/` | Assistant Sandbox 与 Nano 的命令行入口 |
 | `internal/` | Host API、MCP 和桌面转发的 Go 实现 |
-| `tools/` | 生成 SDK 类型、打包核心和制作发行产物 |
+| `tools/` | 生成 SDK 类型、打包客体镜像和制作发行产物 |
 | `tests/acceptance/` | 真实客体、PTY、桌面和发行产物验收脚本 |
 
 ## 开发网络

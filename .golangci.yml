@@ -51,6 +51,11 @@ linters:
   exclusions:
     generated: strict
     rules:
+      # cgo emits self-comparisons in the pointer checks for native out parameters.
+      - path: '^sdk/go/(runtime|session|shell|desktop)\.go$'
+        linters: [gocritic]
+        text: 'dupSubExpr: suspicious identical LHS and RHS'
+        source: 'C\.asb_'
       - path: '^userland/toolcompat/clock/clock_test\.go$'
         linters: [gocritic]
         text: 'dupArg:'

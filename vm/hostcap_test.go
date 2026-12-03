@@ -77,11 +77,12 @@ func TestVMProductionCodeHasNoAmbientHostImports(t *testing.T) {
 
 		"filesystem/packagefs/packagefs.go": {"time": true},
 
-		// The public Go SDK invokes the trusted host-side Rust runner.
-		"sdk/go/runtime.go":             {"os": true, "os/exec": true, "path/filepath": true, "syscall": true, "time": true},
+		// The Go SDK passes buffers to the Rust runtime through cgo.
+		"sdk/go/runtime.go":             {"path/filepath": true, "time": true, "unsafe": true},
 		"sdk/go/examples/shell/main.go": {"os": true},
-		"sdk/go/session.go":             {"time": true},
-		"sdk/go/desktop.go":             {"time": true},
+		"sdk/go/session.go":             {"time": true, "unsafe": true},
+		"sdk/go/shell.go":               {"unsafe": true},
+		"sdk/go/desktop.go":             {"unsafe": true},
 		"sdk/go/host.go":                {"time": true},
 
 		// Browser and API connections are host management resources.

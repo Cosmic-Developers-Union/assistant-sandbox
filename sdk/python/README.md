@@ -1,10 +1,10 @@
 # Python SDK
 
-[最小示例](examples/shell.py) 启动一个 sandbox，在同一个 Bash 中执行两次命令，最后销毁客体。构建 CLI 后，在仓库根目录运行以下命令。
+Python SDK 使用 PyO3 绑定 Rust。安装与宿主平台相符的发布 wheel，然后将 CLI 作为镜像路径传给[示例](examples/shell.py)。
 
 ```sh
-python3 -m pip install ./sdk/python
+python3 -m pip install ./assistant_sandbox-*-linux_x86_64.whl
 python3 sdk/python/examples/shell.py ./assistant-sandbox
 ```
 
-输出为 `hello from /tmp`。参数也可以用发布的 `assistant-sandbox-core-linux-amd64.bundle`。
+从源码开发时，在仓库根目录运行 `make build` 和 `make sdk-packages`，wheel 输出到 `dist/`。示例输出 `hello from /tmp`。Linux 也可以传入发布的 `assistant-sandbox-core-linux-amd64.bundle`。

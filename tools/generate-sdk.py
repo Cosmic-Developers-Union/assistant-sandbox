@@ -1,9 +1,9 @@
 """Generate the Go, Python and TypeScript launch types from the Rust schema."""
 
-import argparse
 import json
 from pathlib import Path
 import subprocess
+import sys
 
 
 ROOT = Path(__file__).resolve().parents[1] / "sdk"
@@ -103,10 +103,7 @@ def typescript(contract, launch, definitions):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("core", type=Path)
-    core = parser.parse_args().core.resolve()
-    contract = json.loads(subprocess.check_output([core, "--describe-sdk"]))
+    contract = json.load(sys.stdin)
     launch = contract["launch"]
     definitions = launch["$defs"]
     for generator, destination in [

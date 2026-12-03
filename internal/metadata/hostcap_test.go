@@ -18,7 +18,6 @@ var hostImportAllowlist = map[string]map[string]bool{
 		"sdk/go/examples/shell/main.go":              true,
 		"cmd/assistant-nano/main.go":                 true,
 		"cmd/assistant-sandbox/exec.go":              true,
-		"sdk/go/runtime.go":                          true,
 		"cmd/assistant-sandbox/main.go":              true,
 		"cmd/assistant-sandbox/connect.go":           true,
 		"cmd/assistant-sandbox/pty.go":               true,
@@ -48,7 +47,6 @@ var hostImportAllowlist = map[string]map[string]bool{
 		"platform/filesystem/share_linux_amd64.go":   true,
 	},
 	"os/exec": {
-		"sdk/go/runtime.go":                            true,
 		"guest/hostroot/work/desktop.go":               true,
 		"guest/hostroot/work/shell.go":                 true,
 		"instance/native_probe_linux.go":               true,
@@ -57,7 +55,6 @@ var hostImportAllowlist = map[string]map[string]bool{
 		"userland/toolcompat/goawk/interp/iostream.go": true,
 	},
 	"syscall": {
-		"sdk/go/runtime.go":                            true,
 		"internal/third_party/qcow2lib/errors.go":      true, // Constants only.
 		"cmd/assistant-sandbox/signals_unix.go":        true,
 		"guest/hostroot/init/netproxy.go":              true,
@@ -79,6 +76,10 @@ var hostImportAllowlist = map[string]map[string]bool{
 		"instance/native_pty_linux_amd64.go": true,
 	},
 	"unsafe": {
+		"sdk/go/runtime.go":                               true,
+		"sdk/go/session.go":                               true,
+		"sdk/go/shell.go":                                 true,
+		"sdk/go/desktop.go":                               true,
 		"internal/third_party/qcow2lib/block.go":          true,
 		"internal/third_party/qcow2lib/enums.go":          true,
 		"internal/third_party/qcow2lib/file.go":           true,
@@ -108,7 +109,6 @@ var hostImportAllowlist = map[string]map[string]bool{
 }
 
 var processLaunchAllowlist = map[string]bool{
-	"sdk/go/runtime.go":                      true,
 	"instance/native_probe_linux.go":         true,
 	"instance/native_linux_amd64.go":         true,
 	"instance/native_storage_linux_amd64.go": true,

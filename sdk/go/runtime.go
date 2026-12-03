@@ -1,167 +1,223 @@
 // Package sandbox exposes the Assistant Sandbox Rust runtime to Go.
 package sandbox
 
+/*
+#cgo CFLAGS: -I${SRCDIR}/../../rust/bindings/go
+#cgo linux,amd64 LDFLAGS: -L${SRCDIR}/../../rust/target/x86_64-unknown-linux-gnu/release -lassistant_sandbox_go -ldl -lpthread -lm
+#cgo windows,amd64 LDFLAGS: -L${SRCDIR}/../../rust/target/x86_64-pc-windows-gnu/release -lassistant_sandbox_go -lws2_32 -lbcrypt -lntdll -luserenv -lkernel32 -ladvapi32 -lcrypt32 -lsecur32 -liphlpapi -luser32
+#include <stdlib.h>
+#include "assistant_sandbox.h"
+*/
+import "C"
+
 import (
-	"bytes"
 	"context"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
-	"syscall"
+	"strings"
 	"time"
+	"unsafe"
 )
 
-// Runtime identifies a verified Assistant Sandbox image bundle.
-// A published CLI contains a bundle and can be opened directly by every SDK.
+// Runtime identifies a verified sandbox image bundle. The CLI includes one.
 type Runtime struct {
 	Bundle string
 }
 
-type runner struct {
-	command *exec.Cmd
-	dir     string
-	result  string
+type console struct{ handle *C.AsbConsole }
+
+func bindingError(result C.AsbError) error {
+	if result.status == C.ASB_OK {
+		return nil
+	}
+	message := string(takeBytes(result.message))
+	switch result.status {
+	case C.ASB_TIMEOUT:
+		return context.DeadlineExceeded
+	case C.ASB_EOF:
+		return io.EOF
+	default:
+		return errors.New(message)
+	}
 }
 
-func (r Runtime) prepare(ctx context.Context, options Options) (_ *runner, err error) {
-	if runtime.GOARCH != "amd64" || (runtime.GOOS != "linux" && runtime.GOOS != "windows") {
-		return nil, fmt.Errorf("no Linux guest backend for %s/%s", runtime.GOOS, runtime.GOARCH)
-	}
-	bundle, err := filepath.Abs(r.Bundle)
+func takeBytes(data C.AsbBytes) []byte {
+	defer C.asb_free_bytes(data)
+	return C.GoBytes(unsafe.Pointer(data.data), C.int(data.len)) //nolint:gosec // Rust bounds these buffers
+}
+
+func launchConfig(bundle string, options Options, start func(*C.char, *C.char) C.AsbError) error {
+	path, err := filepath.Abs(bundle)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	image, err := os.Open(bundle) //nolint:gosec // the caller supplies a trusted runtime bundle
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = image.Close() }()
-	core, err := runnerEntry(image)
-	if err != nil {
-		return nil, err
-	}
-	work, err := os.MkdirTemp("", "assistant-runtime-")
-	if err != nil {
-		return nil, err
-	}
-	defer func() {
-		if err != nil {
-			_ = os.RemoveAll(work)
-		}
-	}()
-	name := "core"
-	if runtime.GOOS == "windows" {
-		name += ".exe"
-	}
-	program := filepath.Join(work, name)
-	file, err := os.OpenFile(program, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o700) //nolint:gosec // owner-only executable in a private directory
-	if err != nil {
-		return nil, err
-	}
-	_, copyErr := io.Copy(file, core)
-	if err := errors.Join(copyErr, file.Close()); err != nil {
-		return nil, err
+	if strings.ContainsRune(path, 0) {
+		return errors.New("invalid sandbox image path")
 	}
 	data, err := json.Marshal(options)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	config := filepath.Join(work, "config.json")
-	if err := os.WriteFile(config, data, 0o600); err != nil {
-		return nil, err
-	}
-	result := filepath.Join(work, "result")
-	command := exec.CommandContext(ctx, program, bundle, config, result) //nolint:gosec // core is selected by the trusted image bundle
-	if runtime.GOOS != "windows" {
-		command.Cancel = func() error { return command.Process.Signal(syscall.SIGTERM) }
-	}
-	command.WaitDelay = 10 * time.Second
-	return &runner{command: command, dir: work, result: result}, nil
+	image, config := C.CString(path), C.CString(string(data))
+	defer C.free(unsafe.Pointer(image))
+	defer C.free(unsafe.Pointer(config))
+	return bindingError(start(image, config))
 }
 
-func runnerEntry(image *os.File) (*io.SectionReader, error) {
-	stat, err := image.Stat()
+func (c *console) read(stream C.uint8_t, bytes []byte) (int, error) {
+	defer runtime.KeepAlive(c)
+	var count C.size_t
+	err := bindingError(C.asb_console_read(c.handle, stream, (*C.uint8_t)(unsafe.Pointer(unsafe.SliceData(bytes))), C.size_t(len(bytes)), &count))
+	if err == nil && count == 0 && len(bytes) != 0 {
+		err = io.EOF
+	}
+	return int(count), err
+}
+
+func (c *console) Write(bytes []byte) (int, error) {
+	defer runtime.KeepAlive(c)
+	err := bindingError(C.asb_console_write(c.handle, (*C.uint8_t)(unsafe.Pointer(unsafe.SliceData(bytes))), C.size_t(len(bytes))))
 	if err != nil {
-		return nil, err
+		return 0, err
 	}
-	var footer [24]byte
-	if stat.Size() < int64(len(footer)) {
-		return nil, errors.New("missing sandbox image bundle")
+	return len(bytes), nil
+}
+
+type stream struct {
+	console *console
+	index   C.uint8_t
+}
+
+func (s stream) Read(bytes []byte) (int, error) { return s.console.read(s.index, bytes) }
+
+func copyStream(output io.Writer, input io.Reader) error {
+	if output == nil {
+		output = io.Discard
 	}
-	end := stat.Size() - int64(len(footer))
-	if _, err := image.ReadAt(footer[:], end); err != nil {
-		return nil, err
-	}
-	if !bytes.Equal(footer[16:], []byte("ASBPACK1")) {
-		return nil, errors.New("missing sandbox image bundle")
-	}
-	start := binary.LittleEndian.Uint64(footer[:8])
-	length := binary.LittleEndian.Uint64(footer[8:16])
-	bound := uint64(end) //nolint:gosec // the footer fits within the file
-	if length > 64<<10 || length > bound || start > bound-length {
-		return nil, errors.New("invalid sandbox image bundle")
-	}
-	var entries map[string]struct {
-		Offset uint64 `json:"offset"`
-		Size   uint64 `json:"len"`
-	}
-	index := bound - length
-	decoder := json.NewDecoder(io.NewSectionReader(image, int64(index), int64(length))) //nolint:gosec // index and length are bounded by file size
-	if err := decoder.Decode(&entries); err != nil {
-		return nil, err
-	}
-	core := entries["core"]
-	if core.Size == 0 || core.Size > 32<<20 || core.Offset > index-start || core.Size > index-start-core.Offset {
-		return nil, errors.New("invalid sandbox runtime entry")
-	}
-	return io.NewSectionReader(image, int64(start+core.Offset), int64(core.Size)), nil //nolint:gosec // the runtime entry fits within the file
+	_, err := io.Copy(output, input)
+	return err
 }
 
 // Run runs a single command by default. Stream modes also connect stdin.
 func (r Runtime) Run(ctx context.Context, options Options, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
+	if err := ctx.Err(); err != nil {
+		return 1, err
+	}
 	if options.Mode == "" {
 		options.Mode = ModeCommand
 	}
-	child, err := r.prepare(ctx, options)
-	if err != nil {
+	var handle *C.AsbConsole
+	if err := launchConfig(r.Bundle, options, func(bundle, config *C.char) C.AsbError {
+		return C.asb_console_start(bundle, config, &handle)
+	}); err != nil {
 		return 1, err
 	}
-	defer child.cleanup()
-	if options.Mode != ModeCommand {
-		child.command.Stdin = stdin
+	c := &console{handle: handle}
+	runtime.AddCleanup(c, func(handle *C.AsbConsole) { C.asb_free_console(handle) }, handle)
+	defer runtime.KeepAlive(c)
+	stop := context.AfterFunc(ctx, func() {
+		C.asb_console_stop(c.handle)
+		runtime.KeepAlive(c)
+	})
+	defer stop()
+	if stdin == nil || options.Mode == ModeCommand {
+		C.asb_console_eof(handle)
+	} else {
+		fromCaller, toGuest := io.Pipe()
+		defer func() { _ = fromCaller.Close() }()
+		go func() { _ = toGuest.CloseWithError(copyStream(toGuest, stdin)) }()
+		go func() {
+			_ = copyStream(c, fromCaller)
+			C.asb_console_eof(c.handle)
+			runtime.KeepAlive(c)
+		}()
 	}
-	child.command.Stdout, child.command.Stderr = stdout, stderr
-	if err := child.command.Start(); err != nil {
-		return 1, err
+	output := make(chan error, 2)
+	drain := func(w io.Writer, index C.uint8_t) {
+		err := copyStream(w, stream{c, index})
+		if err != nil {
+			C.asb_console_stop(c.handle)
+			_ = copyStream(io.Discard, stream{c, index})
+		}
+		output <- err
 	}
-	return child.wait()
+	go drain(stdout, 1)
+	go drain(stderr, 2)
+	var code C.int = 1
+	err := bindingError(C.asb_console_wait(handle, &code))
+	return int(code), errors.Join(ctx.Err(), err, <-output, <-output)
 }
-
-func (r *runner) wait() (int, error) {
-	err := r.command.Wait()
-	if text, readErr := os.ReadFile(r.result); readErr == nil && len(text) != 0 {
-		return 1, errors.New(string(text))
-	}
-	if exit, ok := errors.AsType[*exec.ExitError](err); ok && exit.ExitCode() >= 0 {
-		return exit.ExitCode(), nil
-	}
-	if err != nil {
-		return 1, err
-	}
-	return 0, nil
-}
-
-func (r *runner) cleanup() { _ = os.RemoveAll(r.dir) }
 
 func startTimeout(options Options) time.Duration {
 	if runtime.GOOS == "windows" || options.Engine == "qemu" {
 		return 60 * time.Second
 	}
 	return 12 * time.Second
+}
+
+func timeoutMillis(ctx context.Context) C.uint64_t {
+	if deadline, ok := ctx.Deadline(); ok {
+		return C.uint64_t(max(time.Until(deadline).Milliseconds(), 1))
+	}
+	return 30_000
+}
+
+func poll[T any](ctx context.Context, read func(C.uint64_t) (T, error)) (T, error) {
+	for {
+		if err := ctx.Err(); err != nil {
+			var zero T
+			return zero, err
+		}
+		value, err := read(min(timeoutMillis(ctx), 50))
+		if !errors.Is(err, context.DeadlineExceeded) {
+			return value, err
+		}
+	}
+}
+
+// waitingCall keeps cancellation responsive while Rust completes the request.
+func waitingCall[T any](ctx context.Context, call func(C.uint64_t) (T, error), discard func(T)) (T, error) {
+	var zero T
+	if err := ctx.Err(); err != nil {
+		return zero, err
+	}
+	type result struct {
+		value T
+		err   error
+	}
+	response := make(chan result)
+	go func() {
+		value, err := call(timeoutMillis(ctx))
+		select {
+		case response <- result{value, err}:
+		case <-ctx.Done():
+			if err == nil && discard != nil {
+				discard(value)
+			}
+		}
+	}()
+	select {
+	case result := <-response:
+		return result.value, result.err
+	case <-ctx.Done():
+		return zero, ctx.Err()
+	}
+}
+
+func executionOptions(script string, options ExecOptions) (*C.char, C.uint64_t, C.size_t, error) {
+	limit := 64 << 10
+	if options.OutputLimit != nil {
+		limit = *options.OutputLimit
+	}
+	if strings.ContainsRune(script, 0) || len(script) > maxScript || limit < 0 || limit > maxOutput || options.Timeout < 0 {
+		return nil, 0, 0, errors.New("invalid script, output limit or timeout")
+	}
+	timeout := options.Timeout.Milliseconds()
+	if options.Timeout > 0 {
+		timeout = max(timeout, 1)
+	}
+	return C.CString(script), C.uint64_t(timeout), C.size_t(limit), nil //nolint:gosec // timeout is nonnegative
 }

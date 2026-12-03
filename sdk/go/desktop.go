@@ -1,18 +1,26 @@
 package sandbox
 
+/*
+#include "assistant_sandbox.h"
+#include <stdlib.h>
+*/
+import "C"
+
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
+	"runtime"
 	"sync"
-	"sync/atomic"
+	"unsafe"
 )
 
 // Desktop controls the display inside its existing sandbox.
 type Desktop struct {
 	sandbox *Sandbox
 	owns    bool
-	closed  atomic.Bool
+	handle  *C.AsbDesktop
 }
 
 // Point describes a position in guest pixels.
@@ -34,10 +42,18 @@ type DesktopAction struct {
 }
 
 func (s *Sandbox) Desktop(ctx context.Context) (*Desktop, error) {
-	if err := s.call(ctx, "desktop_open", map[string]any{}, nil); err != nil {
+	handle, err := waitingCall(ctx, func(timeout C.uint64_t) (*C.AsbDesktop, error) {
+		defer runtime.KeepAlive(s)
+		var handle *C.AsbDesktop
+		err := bindingError(C.asb_sandbox_desktop(s.handle, timeout, &handle))
+		return handle, err
+	}, func(handle *C.AsbDesktop) { C.asb_free_desktop(handle) })
+	if err != nil {
 		return nil, err
 	}
-	return &Desktop{sandbox: s}, nil
+	d := &Desktop{sandbox: s, handle: handle}
+	runtime.AddCleanup(d, func(handle *C.AsbDesktop) { C.asb_free_desktop(handle) }, handle)
+	return d, nil
 }
 
 // CreateDesktop creates a sandbox and opens its display.
@@ -56,36 +72,45 @@ func (r Runtime) CreateDesktop(ctx context.Context, options Options, diagnostics
 
 // Frame applies the supplied actions and returns the current screen as PNG.
 func (d *Desktop) Frame(ctx context.Context, actions ...DesktopAction) ([]byte, error) {
-	if d.closed.Load() {
-		return nil, errors.New("desktop is closed")
-	}
 	if actions == nil {
 		actions = []DesktopAction{}
 	}
-	var frame struct {
-		PNG []byte `json:"png"`
+	config, err := json.Marshal(actions)
+	if err != nil {
+		return nil, err
 	}
-	err := d.sandbox.call(ctx, "desktop_frame", map[string]any{"actions": actions}, &frame)
-	return frame.PNG, err
+	return waitingCall(ctx, func(timeout C.uint64_t) ([]byte, error) {
+		defer runtime.KeepAlive(d)
+		list := C.CString(string(config))
+		defer C.free(unsafe.Pointer(list))
+		var bytes C.AsbBytes
+		if err := bindingError(C.asb_desktop_frame(d.handle, list, timeout, &bytes)); err != nil {
+			return nil, err
+		}
+		return takeBytes(bytes), nil
+	}, nil)
 }
 
 // OpenVNC returns a bidirectional RFB stream connected to this display.
 func (d *Desktop) OpenVNC(ctx context.Context) (io.ReadWriteCloser, error) {
+	defer runtime.KeepAlive(d)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if d.closed.Load() {
-		return nil, errors.New("desktop is closed")
-	}
-	connection, err := d.sandbox.request("vnc_open", map[string]any{})
-	if err != nil {
+	var handle *C.AsbVnc
+	if err := bindingError(C.asb_desktop_open_vnc(d.handle, &handle)); err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	return &vncStream{sandbox: d.sandbox, connection: connection, ctx: ctx, cancel: cancel}, nil
+	stream := &vncStream{handle: handle, ctx: ctx, cancel: cancel}
+	runtime.AddCleanup(stream, func(handle *C.AsbVnc) { C.asb_free_vnc(handle) }, handle)
+	return stream, nil
 }
 
-func (d *Desktop) Close() { d.closed.Store(true) }
+func (d *Desktop) Close() {
+	defer runtime.KeepAlive(d)
+	C.asb_desktop_close(d.handle)
+}
 
 func (d *Desktop) Destroy() error {
 	d.Close()
@@ -96,48 +121,48 @@ func (d *Desktop) Destroy() error {
 }
 
 type vncStream struct {
-	sandbox    *Sandbox
-	connection *Execution
-	ctx        context.Context
-	cancel     context.CancelFunc
-	close      sync.Once
-	buffer     []byte
+	handle *C.AsbVnc
+	ctx    context.Context
+	cancel context.CancelFunc
+	close  sync.Once
+	read   sync.Mutex
+	buffer []byte
 }
 
 func (v *vncStream) Read(data []byte) (int, error) {
+	defer runtime.KeepAlive(v)
 	if len(data) == 0 {
 		return 0, nil
 	}
-	for len(v.buffer) == 0 {
-		event, err := v.connection.Next(v.ctx)
+	v.read.Lock()
+	defer v.read.Unlock()
+	if len(v.buffer) == 0 {
+		chunk, err := poll(v.ctx, func(timeout C.uint64_t) ([]byte, error) {
+			var bytes C.AsbBytes
+			if err := bindingError(C.asb_vnc_read(v.handle, timeout, &bytes)); err != nil {
+				return nil, err
+			}
+			return takeBytes(bytes), nil
+		})
 		if err != nil {
 			return 0, err
 		}
-		if event.Type == "finished" {
-			if event.Outcome.Message != "" {
-				return 0, errors.New(event.Outcome.Message)
-			}
-			return 0, io.EOF
-		}
-		v.buffer = event.Data
+		v.buffer = chunk
 	}
-	written := copy(data, v.buffer)
-	v.buffer = v.buffer[written:]
-	return written, nil
+	count := copy(data, v.buffer)
+	v.buffer = v.buffer[count:]
+	return count, nil
 }
 
 func (v *vncStream) Write(data []byte) (int, error) {
+	defer runtime.KeepAlive(v)
 	written := 0
 	for len(data) != 0 {
 		if err := v.ctx.Err(); err != nil {
 			return written, err
 		}
 		size := min(len(data), 8192)
-		bytes := make([]int, size)
-		for index, value := range data[:size] {
-			bytes[index] = int(value)
-		}
-		if err := v.sandbox.write(map[string]any{"type": "vnc_write", "id": v.connection.ID, "data": bytes}); err != nil {
+		if err := bindingError(C.asb_vnc_write(v.handle, (*C.uint8_t)(unsafe.Pointer(unsafe.SliceData(data))), C.size_t(size))); err != nil {
 			return written, err
 		}
 		written += size
@@ -147,11 +172,11 @@ func (v *vncStream) Write(data []byte) (int, error) {
 }
 
 func (v *vncStream) Close() error {
+	defer runtime.KeepAlive(v)
 	var err error
 	v.close.Do(func() {
 		v.cancel()
-		v.sandbox.forget(v.connection.ID)
-		err = v.sandbox.write(map[string]any{"type": "vnc_close", "id": v.connection.ID})
+		err = bindingError(C.asb_vnc_close(v.handle))
 	})
 	return err
 }

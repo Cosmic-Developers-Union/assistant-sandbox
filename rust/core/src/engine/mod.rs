@@ -13,13 +13,14 @@ pub(super) fn run(
     launch: &Launch,
     memory: u32,
     scratch: &Path,
+    console: crate::runtime::GuestIo,
 ) -> io::Result<i32> {
     match launch.engine.as_str() {
         #[cfg(target_os = "linux")]
-        "" | "auto" | "uml" => uml::run(assets, launch, memory, scratch),
+        "" | "auto" | "uml" => uml::run(assets, launch, memory, scratch, console),
         #[cfg(not(target_os = "linux"))]
-        "" | "auto" => qemu::run(assets, launch, memory, scratch),
-        "qemu" => qemu::run(assets, launch, memory, scratch),
+        "" | "auto" => qemu::run(assets, launch, memory, scratch, console),
+        "qemu" => qemu::run(assets, launch, memory, scratch, console),
         _ => Err(invalid("unavailable sandbox engine")),
     }
 }

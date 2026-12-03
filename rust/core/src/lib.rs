@@ -3,89 +3,21 @@ mod assets;
 mod boot;
 mod engine;
 mod network;
+mod runtime;
+mod session;
 mod workspace;
 
 use std::{
     collections::BTreeSet,
-    fs::{self, File, OpenOptions},
+    fs,
     io::{self, Read, Write},
     path::{Component, Path, PathBuf},
-    process::ExitCode,
-    sync::atomic::{AtomicBool, Ordering::Relaxed},
 };
 
 use assets::Assets;
-use assistant_sandbox_protocol::Launch;
-
-static STOP: AtomicBool = AtomicBool::new(false);
-
-#[cfg(unix)]
-extern "C" fn stop(_: libc::c_int) {
-    STOP.store(true, Relaxed);
-}
-
-fn stopped() -> bool {
-    STOP.load(Relaxed)
-}
-
-fn main() -> ExitCode {
-    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--describe-sdk")) {
-        println!("{}", assistant_sandbox_protocol::describe());
-        return ExitCode::SUCCESS;
-    }
-    // The runner is single-purpose. Its signal handlers only set a flag.
-    #[cfg(unix)]
-    unsafe {
-        libc::signal(libc::SIGINT, stop as *const () as libc::sighandler_t);
-        libc::signal(libc::SIGTERM, stop as *const () as libc::sighandler_t);
-    }
-    match run() {
-        Ok(code) => ExitCode::from(u8::try_from(code).unwrap_or(1)),
-        Err(error) => {
-            if let Some(path) = std::env::args_os().nth(3) {
-                let mut options = OpenOptions::new();
-                options.write(true).create_new(true);
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::OpenOptionsExt;
-                    options.mode(0o600);
-                }
-                let _ = options
-                    .open(path)
-                    .and_then(|mut file| file.write_all(error.to_string().as_bytes()));
-            }
-            eprintln!("assistant-sandbox-core: {error}");
-            ExitCode::from(125)
-        }
-    }
-}
-
-fn run() -> io::Result<i32> {
-    let mut args = std::env::args_os().skip(1);
-    let path = args
-        .next()
-        .ok_or_else(|| invalid("expected sandbox image bundle"))?;
-    let configuration = args
-        .next()
-        .ok_or_else(|| invalid("expected sandbox launch configuration"))?;
-    let _status = args.next();
-    let configuration = Path::new(&configuration);
-    let scratch = configuration
-        .parent()
-        .filter(|path| !path.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    let mut config = Vec::new();
-    File::open(configuration)?
-        .take((512 << 10) + 1)
-        .read_to_end(&mut config)?;
-    if config.len() > 512 << 10 || args.next().is_some() {
-        return Err(invalid("invalid sandbox launch configuration"));
-    }
-    let mut launch: Launch = serde_json::from_slice(&config)?;
-    let memory = prepare(&mut launch)?;
-    let assets = Assets::open(Path::new(&path))?;
-    engine::run(&assets, &launch, memory, scratch)
-}
+pub use assistant_sandbox_protocol::{Event, Launch, Mode, Outcome, Stream};
+pub use runtime::{Completed, Console, capture};
+pub use session::{Desktop, ExecOptions, Execution, Sandbox, ShellSession, Vnc};
 
 fn prepare(launch: &mut Launch) -> io::Result<u32> {
     let memory = launch.memory_mib.unwrap_or(4096);

@@ -93,3 +93,41 @@ func TestRuntimeRunDefaultsToCommandAndIgnoresInput(t *testing.T) {
 		t.Fatal("command waited for an open stdin pipe")
 	}
 }
+
+func TestCancelSandboxDoesNotStopAnother(t *testing.T) {
+	bundle := os.Getenv("ASSISTANT_SANDBOX_BUNDLE")
+	if bundle == "" {
+		t.Skip("run through make test to use the built bundle")
+	}
+	runtime := Runtime{Bundle: bundle}
+	ctx, finish := context.WithTimeout(t.Context(), 20*time.Second)
+	defer finish()
+	cancelled, cancel := context.WithCancel(ctx)
+	defer cancel()
+	first, err := runtime.Create(cancelled, Options{MemoryMiB: 768}, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = first.Destroy() }()
+	second, err := runtime.Create(ctx, Options{MemoryMiB: 768}, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = second.Destroy() }()
+	cancel()
+	if err := first.Destroy(); err != nil {
+		t.Fatal(err)
+	}
+	job, err := second.Exec("printf alive", ExecOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := job.Next(ctx)
+	if err != nil || string(output.Data) != "alive" {
+		t.Fatalf("second sandbox: %+v %v", output, err)
+	}
+	finished, err := job.Next(ctx)
+	if err != nil || finished.Outcome.Type != "exited" || finished.Outcome.Code != 0 {
+		t.Fatalf("second sandbox exit: %+v %v", finished, err)
+	}
+}

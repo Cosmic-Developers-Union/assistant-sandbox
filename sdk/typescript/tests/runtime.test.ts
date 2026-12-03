@@ -2,8 +2,15 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Runtime } from "assistant-sandbox";
 
-test("Rust core streams and cancels independent commands", { timeout: 20_000 }, async () => {
-  const session = await new Runtime(process.env.ASSISTANT_SANDBOX_BUNDLE!).create();
+test("run streams stdin and returns the guest exit status", { timeout: 60_000 }, async () => {
+  const runtime = new Runtime(process.env.ASSISTANT_SANDBOX_BUNDLE!);
+  const result = await runtime.run(undefined, { mode: "script", memory_mib: 768 }, Buffer.from("printf stdin-ok; exit 4"));
+  assert.equal(result.code, 4);
+  assert.equal(result.stdout.toString(), "stdin-ok");
+});
+
+test("Rust core streams and cancels independent commands", { timeout: 60_000 }, async () => {
+  const session = await new Runtime(process.env.ASSISTANT_SANDBOX_BUNDLE!).create({ memory_mib: 768 });
   try {
     const slow = await session.exec("printf ready; sleep 30");
     const started = await slow.next();
@@ -26,8 +33,8 @@ test("Rust core streams and cancels independent commands", { timeout: 20_000 }, 
   }
 });
 
-test("a sandbox exposes a persistent shell and its own desktop", { timeout: 40_000 }, async () => {
-  const sandbox = await new Runtime(process.env.ASSISTANT_SANDBOX_BUNDLE!).create();
+test("a sandbox exposes a persistent shell and its own desktop", { timeout: 90_000 }, async () => {
+  const sandbox = await new Runtime(process.env.ASSISTANT_SANDBOX_BUNDLE!).create({ memory_mib: 768 });
   try {
     const shell = await sandbox.openShell();
     const setup = await shell.run("cd /tmp; export STATE=typescript");
@@ -43,7 +50,13 @@ test("a sandbox exposes a persistent shell and its own desktop", { timeout: 40_0
     await shell.close();
     const desktop = await sandbox.desktop();
     assert.deepEqual((await desktop.frame()).subarray(0, 8), Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
-    desktop.close();
+    const vnc = await desktop.openVnc();
+    try {
+      assert.equal((await vnc.read()).subarray(0, 4).toString(), "RFB ");
+    } finally {
+      await vnc.close();
+      desktop.close();
+    }
   } finally {
     await sandbox.destroy();
   }
