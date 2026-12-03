@@ -172,7 +172,7 @@ func (f *fixture) start(args ...string) <-chan error {
 				done <- fmt.Errorf("talk panic: %v", r)
 			}
 		}()
-		done <- invokeReal(ctx, process, args, f.terminal)
+		done <- invokeCommand(proc.WithContext(ctx, process), process.Dir, args)
 	}()
 	return done
 }
@@ -339,16 +339,14 @@ func TestRequiresTerminal(t *testing.T) {
 	}
 }
 
-func invokeReal(ctx context.Context, process proc.Proc, args []string, stdin *tty.Terminal) error {
-	return invokeCommand(proc.WithContext(ctx, process), process.Dir, args, stdin)
-}
-
-func invokeCommand(ctx context.Context, dir string, args []string, stdin io.Reader) error {
+func invokeCommand(ctx context.Context, dir string, args []string) error {
 	diagnostics := &strings.Builder{}
 	runner, err := interp.New(
 		interp.Dir(dir),
 		interp.Env(expand.ListEnviron("TMPDIR="+dir)),
-		interp.StdIO(stdin, io.Discard, diagnostics),
+		// The command reads from the VM's descriptor table. Passing the terminal
+		// here would start a second reader in the shell interpreter.
+		interp.StdIO(nil, io.Discard, diagnostics),
 		interp.ExecHandlers(func(_ interp.ExecHandlerFunc) interp.ExecHandlerFunc {
 			return func(ctx context.Context, _ []string) error {
 				return commandio.Execute(ctx, "talk", talkcmd.Run, args)

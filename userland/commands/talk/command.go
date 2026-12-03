@@ -49,10 +49,6 @@ func Run(ctx context.Context, args []string) error {
 		return err
 	}
 	_, _ = fmt.Fprintln(h.Stdout, "[等待对端。输入一行发送；Ctrl-D 退出。]")
-	if info, err := system.Stat(ctx, talkChannel); err == nil && info.IsDir() {
-		_, _ = fmt.Fprintf(h.Stderr, "talk: %s: %v\n", talkChannel, errno.IsDirectory)
-		return interp.ExitStatus(1)
-	}
 
 	offset := currentLines(ctx, system)
 	var input strings.Builder

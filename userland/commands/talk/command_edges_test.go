@@ -71,7 +71,7 @@ func invokeWithSet(t *testing.T, set capability.Set) error {
 	t.Helper()
 	dir := t.TempDir()
 	process := proc.Proc{ID: 1, Dir: dir, Resources: set, SID: 1, PGID: 1}
-	return invokeCommand(proc.WithContext(t.Context(), process), dir, nil, strings.NewReader(""))
+	return invokeCommand(proc.WithContext(t.Context(), process), dir, nil)
 }
 
 func TestParseErrorRejected(t *testing.T) {
@@ -82,7 +82,7 @@ func TestParseErrorRejected(t *testing.T) {
 }
 
 func TestMissingProcessContextFailsClosed(t *testing.T) {
-	err := invokeCommand(t.Context(), t.TempDir(), nil, strings.NewReader(""))
+	err := invokeCommand(t.Context(), t.TempDir(), nil)
 	if code := exitCode(t, err); code != 2 {
 		t.Fatalf("缺进程视图退出码 = %d (%v)", code, err)
 	}
