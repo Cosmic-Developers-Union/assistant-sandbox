@@ -49,6 +49,7 @@ var hostImportAllowlist = map[string]map[string]bool{
 		"platform/filesystem/share_linux_amd64.go":   true,
 	},
 	"os/exec": {
+		"cmd/assistant-sandbox/desktop.go":             true,
 		"guest/hostroot/work/desktop.go":               true,
 		"guest/hostroot/work/shell.go":                 true,
 		"instance/native_probe_linux.go":               true,
@@ -111,6 +112,7 @@ var hostImportAllowlist = map[string]map[string]bool{
 }
 
 var processLaunchAllowlist = map[string]bool{
+	"cmd/assistant-sandbox/desktop.go":       true,
 	"instance/native_probe_linux.go":         true,
 	"instance/native_linux_amd64.go":         true,
 	"instance/native_storage_linux_amd64.go": true,
