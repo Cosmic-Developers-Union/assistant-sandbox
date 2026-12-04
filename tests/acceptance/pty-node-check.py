@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 """Verify Bash and Node in the Linux guest using a real PTY."""
 
 from __future__ import annotations

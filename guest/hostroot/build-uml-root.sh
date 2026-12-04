@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 # Regenerate embedded assets on a Debian amd64 build machine.
 set -eu
 

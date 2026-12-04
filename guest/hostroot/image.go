@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 // Package hostroot 提供固定的 linux/amd64 客体根文件系统。
 package hostroot
 

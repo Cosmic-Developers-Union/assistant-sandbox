@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 // Package instance 装配一台虚拟机(C02/C03/C04):VM 拥有独立的内核
 // 实例、根文件系统与挂载表、时钟、随机源与设备注册表。同一台 VM 的
 // 多个连接共享这些资源(同一进程表、同一文件系统、同一设备),不同

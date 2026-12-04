@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 package m4
 
 func evalExpr(s string) (v int32, errmsg string) {

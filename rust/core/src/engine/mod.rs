@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 mod qemu;
 #[cfg(target_os = "linux")]
 mod uml;

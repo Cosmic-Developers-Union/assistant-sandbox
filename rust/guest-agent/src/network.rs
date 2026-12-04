@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 use assistant_sandbox_protocol::relay::Relay;
 use std::{
     fs::{self, OpenOptions},

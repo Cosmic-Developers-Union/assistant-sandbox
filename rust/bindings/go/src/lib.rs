@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 //! C ABI for the in-process Go bindings. Handles and buffers are owned by Rust.
 #![allow(clippy::missing_safety_doc)]
 

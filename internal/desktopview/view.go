@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 // Package desktopview serves the browser client for a sandbox display.
 package desktopview
 

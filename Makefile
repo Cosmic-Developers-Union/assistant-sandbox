@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 PREFIX ?= $(HOME)/.local
 SDK_VERSION := $(shell sed -n 's/^version = "\([^"]*\)"$$/\1/p' rust/Cargo.toml)
 VERSION ?= $(shell git describe --tags --dirty --match "v$(SDK_VERSION)" 2>/dev/null || \

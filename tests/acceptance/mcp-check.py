@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 """Check MCP tool discovery, persistent Bash, and the shared guest desktop."""
 
 import base64
@@ -93,7 +95,9 @@ def check(binary: Path, engine: str, desktop: bool) -> None:
                     "printf '<title>Sandbox Desktop Preview</title><h1>Preview</h1>' > index.html; "
                     "python3 -m http.server --bind 127.0.0.1 8080 >/tmp/preview-http.log 2>&1 & "
                     "firefox-esr --no-remote http://127.0.0.1:8080 >/tmp/preview-browser.log 2>&1 & "
-                    "xdotool search --sync --onlyvisible --name 'Sandbox Desktop Preview' getwindowname",
+                    "until title=$(xdotool search --onlyvisible --limit 1 --name 'Sandbox Desktop Preview' "
+                    "getwindowname 2>/dev/null) && [ -n \"$title\" ]; do sleep .2; done; "
+                    "printf '%s\\n' \"$title\"",
                     timeout_ms=50000,
                 )
                 assert browser.get("exit_code") == 0 and "Sandbox Desktop Preview" in browser["stdout"], browser

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Runtime } from "assistant-sandbox";

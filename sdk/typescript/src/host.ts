@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 import type { Options } from "./contract.ts";
 import type { DesktopAction, Outcome } from "./runtime.ts";
 

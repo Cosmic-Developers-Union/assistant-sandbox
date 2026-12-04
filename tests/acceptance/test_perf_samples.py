@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 """Unit tests for the pure performance sample evaluator."""
 
 from __future__ import annotations

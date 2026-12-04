@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 """Verify the standalone CLI, shared guest, and latency on a real backend."""
 import argparse
 import base64

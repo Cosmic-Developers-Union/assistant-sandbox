@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 # Build the Linux amd64 guest kernel used by the QEMU TCG backend.
 set -eu
 export LC_ALL=C

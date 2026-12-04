@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 package main
 
 import (
@@ -56,6 +58,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	allowGuestRWX := flags.Bool("allow-guest-rwx", true, "允许客体 JIT 使用可写可执行页（当前后端要求启用）")
 	session := flags.Bool("session", false, "从 stdin 运行 shell 并保持同一 VM 会话")
 	desktop := flags.Bool("desktop", false, "启用客体桌面并打印 noVNC 地址")
+	openDesktop := flags.Bool("open", false, "在默认浏览器中打开客体桌面")
 	attach := attachFlags(flags)
 	egress, publish := networkFlags(flags)
 	dryRun := flags.Bool("dry-run", false, "显示执行配置")
@@ -70,7 +73,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	}
 	if *help {
 		_, _ = fmt.Fprintln(stderr, "assistant-sandbox exec --help   并发执行命令")
-		_, _ = fmt.Fprintln(stderr, "assistant-sandbox mcp --help    启动 MCP 服务\nassistant-sandbox serve        启动本地 Host API\nassistant-sandbox nano         启动轻量 Shell")
+		_, _ = fmt.Fprintln(stderr, "assistant-sandbox mcp --help    启动 MCP 服务\nassistant-sandbox serve        启动本地 Host API\nassistant-sandbox desktop      启动 Debian 桌面\nassistant-sandbox nano         启动轻量 Shell")
 		flags.PrintDefaults()
 		return 0, nil
 	}
@@ -84,8 +87,15 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	if *readOnly && *dir == "" {
 		return 1, errors.New("--read-only requires --dir")
 	}
-	if *desktop && (flags.Changed("command") || *session || *noPTY || flags.Changed("shell")) {
+	hasCommand := flags.Changed("command")
+	if *openDesktop && !*desktop {
+		return 1, errors.New("--open requires --desktop")
+	}
+	if *desktop && (hasCommand || *session || *noPTY || flags.Changed("shell")) {
 		return 1, errors.New("--desktop opens the guest terminal in the browser; remove --command, --session, --no-pty and --shell")
+	}
+	if hasCommand && *session {
+		return 1, errors.New("--command and --session cannot be used together")
 	}
 	switch *backendName {
 	case "auto", "linux/amd64":
@@ -149,8 +159,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		if err != nil {
 			return 1, err
 		}
-		_, err = fmt.Fprintln(stdout, viewer)
-		return 0, err
+		return 0, showDesktopURL(viewer, *openDesktop, stdout, stderr)
 	}
 	r, err := cliRuntime()
 	if err != nil {
@@ -163,15 +172,15 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		AllowEgress: *egress, Publish: *publish,
 	}
 	if *desktop {
-		return runDesktop(ctx, r, config, stdout, stderr)
+		return runDesktop(ctx, r, config, *openDesktop, stdout, stderr)
 	}
 	// 终端里的裸 `assistant-sandbox` 不能把 stdin 读到 EOF:用户会
 	// 输入命令但永远没有 EOF,表现为卡住。交互终端自动进入逐行会话;
 	// 管道/文件输入仍保留“无 -c 时读取完整脚本”的语义。
-	if !*session && *command == "" && stdinIsTerminal(stdin) {
+	if !*session && !hasCommand && stdinIsTerminal(stdin) {
 		*session = true
 	}
-	if *command == "" && !*session {
+	if !hasCommand && !*session {
 		data, err := io.ReadAll(io.LimitReader(stdin, (64<<10)+1))
 		if err != nil {
 			return 1, err

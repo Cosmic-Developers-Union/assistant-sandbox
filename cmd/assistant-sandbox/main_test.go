@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 //go:build linux && amd64
 
 package main
@@ -5,6 +7,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -74,6 +77,21 @@ func TestCLIVersion(t *testing.T) {
 	code, err := run(t.Context(), []string{"--version"}, strings.NewReader(""), &output, &diagnostic)
 	if err != nil || code != 0 || !strings.Contains(output.String(), "assistant-sandbox") {
 		t.Fatalf("code=%d err=%v out=%q stderr=%q", code, err, output.String(), diagnostic.String())
+	}
+}
+
+func TestCLIEmptyCommandDoesNotReadStandardInput(t *testing.T) {
+	stdin, writer := io.Pipe()
+	defer func() { _ = stdin.Close(); _ = writer.Close() }()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	go func() {
+		<-ctx.Done()
+		_ = writer.CloseWithError(ctx.Err())
+	}()
+	code, err := run(ctx, []string{"-c", ""}, stdin, io.Discard, io.Discard)
+	if err != nil || code != 0 {
+		t.Fatalf("code=%d err=%v", code, err)
 	}
 }
 

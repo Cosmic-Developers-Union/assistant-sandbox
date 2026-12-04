@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 /* Q23:最小 N-API 扩展,验证目标架构原生扩展装载与调用。 */
 #include <node_api.h>
 

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 // Package model 迁入自原项目 examples/agent/sandbox-contract(A06):
 // 新一代 VM 公开模型——VM 拥有持久 Console 与共享文件系统,
 // Console.Attach 与 Connect 两种连接生命周期,Run 返回 Result,

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 // hostcap_test.go 审计宿主能力入口(O07):生产源码的宿主文件/进程/
 // 网络/随机/时间导入必须落在白名单内,新增入口先登记到
 // docs/architecture/host-capabilities.md 并更新本表。

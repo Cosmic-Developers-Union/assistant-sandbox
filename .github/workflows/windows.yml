@@ -1,0 +1,74 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+name: Windows amd64
+on:
+  workflow_call:
+    inputs:
+      verify-sdk:
+        description: Build and test the Windows SDK packages
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  windows-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: ./.github/actions/guest-images
+      - name: Install the Windows cross compiler
+        run: |
+          rustup target add x86_64-pc-windows-gnu
+          sudo sed -i 's|^URIs: .*|URIs: https://archive.ubuntu.com/ubuntu/|' /etc/apt/sources.list.d/ubuntu.sources
+          sudo apt-get update
+          sudo apt-get install -y gcc-mingw-w64-x86-64-posix
+      - name: Build the Windows executable
+        run: make windows
+      - uses: actions/upload-artifact@v4
+        with:
+          name: assistant-sandbox-windows-amd64
+          path: dist/assistant-sandbox-windows-amd64.exe
+          compression-level: 0
+          if-no-files-found: error
+
+  windows-amd64:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    needs: windows-build
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@v4
+        with:
+          name: assistant-sandbox-windows-amd64
+      - name: Verify Windows CLI commands
+        id: windows_cli
+        run: |
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            $actual = & ./assistant-sandbox-windows-amd64.exe --version
+            if ($LASTEXITCODE -ne 0 -or $actual -ne "assistant-sandbox $env:GITHUB_REF_NAME") {
+              throw "Unexpected Windows CLI version: $actual"
+            }
+          }
+          python -X utf8 tests/acceptance/windows-cli-check.py ./assistant-sandbox-windows-amd64.exe
+      - name: Verify Windows operation as a standard user
+        run: ./tests/acceptance/windows-standard-user.ps1 ./assistant-sandbox-windows-amd64.exe
+      - name: Build and verify Windows native SDK packages
+        if: ${{ inputs.verify-sdk && !cancelled() && steps.windows_cli.conclusion == 'success' }}
+        shell: bash
+        run: |
+          sh tools/release/build-sdk-packages.sh dist/sdk python
+          ASSISTANT_SANDBOX_BUNDLE="$(pwd -W)/assistant-sandbox-windows-amd64.exe"
+          export ASSISTANT_SANDBOX_BUNDLE
+          python -m pip install --no-deps dist/sdk/*.whl
+          python -m unittest discover -s sdk/python/tests
+          npm test --prefix sdk/typescript

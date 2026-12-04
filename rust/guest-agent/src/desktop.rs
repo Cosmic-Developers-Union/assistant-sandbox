@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 use std::{
     io::{self, Read, Seek, Write},
     process::{Child, Command, Stdio},

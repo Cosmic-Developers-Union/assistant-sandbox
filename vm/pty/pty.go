@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 // Package pty 实现客体 PTY 主从设备(P08):单个终端对由
 // /dev/ptmx 主端与 /dev/pts/0 从端共享行规程、窗口大小与 termios。
 package pty

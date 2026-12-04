@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 // Package net 实现 VM 内核网络栈(M 组)的内核核心部分:每 VM 网络命名
 // 空间、回环地址配置与 socket 生命周期。回环连接全部在内核内完成,
 // 不触达宿主网络;两台 VM 的命名空间相互独立,监听端口互不冲突。

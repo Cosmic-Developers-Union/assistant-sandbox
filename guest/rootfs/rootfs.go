@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 // Package rootfs 构建最小客体根文件系统(N02):固定目录布局、基础
 // 配置文件与可选镜像内容,产物清单可复现并可在启动前校验。
 package rootfs

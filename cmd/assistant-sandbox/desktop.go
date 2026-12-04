@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 package main
 
 import (
@@ -9,6 +11,9 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
+	"os/exec"
+	"runtime"
 	"strings"
 	"time"
 
@@ -16,7 +21,7 @@ import (
 	sandbox "github.com/Cosmic-Developers-Union/assistant-sandbox/sdk/go"
 )
 
-func runDesktop(ctx context.Context, runtime sandbox.Runtime, options sandbox.Options, stdout, stderr io.Writer) (code int, err error) {
+func runDesktop(ctx context.Context, runtime sandbox.Runtime, options sandbox.Options, open bool, stdout, stderr io.Writer) (code int, err error) {
 	lifetime, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancel()
 	stopBoot := context.AfterFunc(ctx, cancel)
@@ -60,7 +65,7 @@ func runDesktop(ctx context.Context, runtime sandbox.Runtime, options sandbox.Op
 	}
 	stop := context.AfterFunc(ctx, func() { _ = server.Close() })
 	defer stop()
-	if _, err := fmt.Fprintf(stdout, "http://%s%s\n", listener.Addr().String(), base); err != nil {
+	if err := showDesktopURL("http://"+listener.Addr().String()+base, open, stdout, stderr); err != nil {
 		return 1, err
 	}
 	err = server.Serve(listener)
@@ -68,4 +73,39 @@ func runDesktop(ctx context.Context, runtime sandbox.Runtime, options sandbox.Op
 		return 0, nil
 	}
 	return 1, err
+}
+
+func showDesktopURL(address string, open bool, stdout, stderr io.Writer) error {
+	if _, err := fmt.Fprintln(stdout, address); err != nil || !open {
+		return err
+	}
+	if err := openBrowser(address); err != nil {
+		_, _ = fmt.Fprintf(stderr, "assistant-sandbox: could not open the browser: %v\n", err)
+	}
+	return nil
+}
+
+func openBrowser(address string) error {
+	parsed, err := url.Parse(address)
+	if err != nil || parsed.Hostname() == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return errors.New("invalid desktop URL")
+	}
+	var program string
+	var arguments []string
+	switch runtime.GOOS {
+	case "windows":
+		program = "rundll32.exe"
+		arguments = append(arguments, "url.dll,FileProtocolHandler")
+	case "darwin":
+		program = "open"
+	default:
+		program = "xdg-open"
+	}
+	//nolint:gosec // The OS opener receives a validated HTTP(S) URL as one argument.
+	command := exec.Command(program, append(arguments, parsed.String())...)
+	if err := command.Start(); err != nil {
+		return err
+	}
+	go func() { _ = command.Wait() }()
+	return nil
 }

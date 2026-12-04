@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 //! Multiplexed TCP streams carried by the dedicated guest character port.
 use std::{
     collections::HashMap,

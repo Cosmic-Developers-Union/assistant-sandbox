@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 // Package memfd implements anonymous in-memory files created by
 // memfd_create(2). The descriptor is backed by a resizable byte slice and
 // therefore supports file-style read/write/seek, stat, truncate and mmap.

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 """Run the X12 real-PTY Node and Python/Node performance gates.
 
 Each of five fresh host/guest pairs measures REPL readiness, two compute

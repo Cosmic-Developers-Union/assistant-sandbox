@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 // Package epoll 实现 Linux epoll 的内核核心部分(L07/L08):登记表 +
 // 等待图与触发模式——水平触发(默认)等待时按当前就绪状态重查全部
 // 登记项,仍就绪的项重复报告;边缘触发(Edge)只在登记后的新活动

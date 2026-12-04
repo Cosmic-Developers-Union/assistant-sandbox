@@ -1,48 +1,100 @@
 <!doctype html>
+<!-- SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0 -->
+
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sandbox Desktop</title>
 <style>
-  :root { color-scheme: dark; font: 14px system-ui, sans-serif; background: #17191c; color: #eef0f2; }
-  body { height: 100dvh; margin: 0; display: grid; grid-template-rows: 46px minmax(0, 1fr); }
-  header { display: flex; align-items: center; gap: 14px; padding: 0 20px; background: #212428; border-bottom: 1px solid #34383d; }
-  #status { margin-left: auto; color: #adb5bd; }
-  button { border: 1px solid #464c53; border-radius: 5px; background: #2b3036; padding: 5px 10px; color: inherit; cursor: pointer; }
-  button[hidden] { display: none; }
+  :root { color-scheme: dark; font: 14px system-ui, sans-serif; background: #111316; color: #eef0f2; }
+  body { height: 100dvh; margin: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); }
+  header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 20px; min-height: 34px; padding: 8px 16px; background: #212428; border-bottom: 1px solid #34383d; }
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  #status { color: #b6bfc8; padding-right: 6px; }
+  #status[data-state="connected"] { color: #92dfad; }
+  #status[data-state="disconnected"] { color: #ffb6a4; }
+  button { border: 1px solid #565e67; border-radius: 5px; background: #2b3036; padding: 5px 10px; color: inherit; cursor: pointer; font: inherit; }
+  button:not(:disabled):hover { background: #3a424b; }
+  button:disabled { opacity: .6; cursor: default; }
   #desktop { min-width: 0; min-height: 0; }
 </style>
-<header><strong>Sandbox Desktop</strong><span id="status" role="status">Connecting</span><button id="reconnect" hidden>Reconnect</button></header>
+<header>
+  <strong>Sandbox Desktop</strong>
+  <div class="controls" aria-label="Desktop controls">
+    <span id="status" role="status">Connecting…</span>
+    <button id="reconnect" hidden>Reconnect</button>
+    <button id="scale" type="button" aria-pressed="true" disabled>Fit to window</button>
+    <button id="fullscreen" type="button" hidden>Fullscreen</button>
+  </div>
+</header>
 <main id="desktop" aria-label="Interactive Debian desktop"></main>
 <script type="module">
   import RFB from './viewer/novnc.js';
 
   const status = document.querySelector('#status');
   const reconnect = document.querySelector('#reconnect');
+  const scale = document.querySelector('#scale');
+  const fullscreen = document.querySelector('#fullscreen');
   const display = document.querySelector('#desktop');
+  let desktop;
+  let fitted = true;
+
+  function disconnected(message) {
+    desktop = undefined;
+    status.textContent = message;
+    status.dataset.state = 'disconnected';
+    scale.disabled = true;
+    reconnect.hidden = false;
+  }
 
   function connect() {
     reconnect.hidden = true;
-    status.textContent = 'Connecting';
+    status.textContent = 'Connecting…';
+    status.dataset.state = 'connecting';
     const url = new URL('vnc', document.baseURI);
     url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
     try {
-      const desktop = new RFB(display, url.toString(), { shared: true });
-      desktop.scaleViewport = true;
-      desktop.addEventListener('connect', () => {
-        status.textContent = 'Connected';
-        desktop.focus();
-      });
-      desktop.addEventListener('disconnect', () => {
-        status.textContent = 'Disconnected';
-        reconnect.hidden = false;
-      });
+      desktop = new RFB(display, url.toString(), { shared: true });
     } catch {
-      status.textContent = 'Connection failed';
-      reconnect.hidden = false;
+      disconnected('Connection failed');
+      return;
     }
+    desktop.scaleViewport = fitted;
+    desktop.addEventListener('connect', () => {
+      status.textContent = 'Connected';
+      status.dataset.state = 'connected';
+      scale.disabled = false;
+      desktop.focus();
+    });
+    desktop.addEventListener('disconnect', (event) => {
+      disconnected(event.detail.clean ? 'Disconnected' : 'Connection lost');
+    });
   }
 
+  scale.addEventListener('click', () => {
+    fitted = !fitted;
+    desktop.scaleViewport = fitted;
+    scale.setAttribute('aria-pressed', fitted);
+    desktop.focus();
+  });
+  if (document.fullscreenEnabled) {
+    fullscreen.hidden = false;
+    fullscreen.addEventListener('click', async () => {
+      try {
+        if (document.fullscreenElement) {
+          await document.exitFullscreen();
+        } else {
+          await document.documentElement.requestFullscreen();
+        }
+        desktop?.focus();
+      } catch {
+        fullscreen.hidden = true;
+      }
+    });
+    document.addEventListener('fullscreenchange', () => {
+      fullscreen.textContent = document.fullscreenElement ? 'Exit fullscreen' : 'Fullscreen';
+    });
+  }
   reconnect.addEventListener('click', connect);
   connect();
 </script>

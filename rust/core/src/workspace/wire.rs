@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 use std::io::{self, Read, Write};
 
 pub const MAX_MESSAGE: usize = 16 << 10;

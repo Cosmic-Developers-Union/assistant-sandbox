@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 use std::{io, path::Path, sync::Arc, time::Duration};
 
 use assistant_sandbox_core as core;

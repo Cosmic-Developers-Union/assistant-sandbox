@@ -4,6 +4,8 @@ Assistant Sandbox 启动独立的 Linux 客体，默认使用 Debian 13（trixie
 
 ## 快速开始
 
+从 [GitHub Releases](https://github.com/Cosmic-Developers-Union/assistant-sandbox/releases/latest) 下载对应的独立可执行文件。Linux amd64 下载 `assistant-sandbox-linux-amd64`，执行 `chmod +x assistant-sandbox-linux-amd64` 后即可启动。Windows amd64 在 PowerShell 中运行 `.\assistant-sandbox-windows-amd64.exe`。
+
 Linux amd64 源码构建需要 Go、Rust、C 工具链、Python 3、Make 和 Docker。GitHub Actions 从源码生成镜像并构建发布产物。
 
 ```sh
@@ -23,12 +25,12 @@ make build
 ## 桌面和 Nano
 
 ```sh
-./assistant-sandbox --desktop
+./assistant-sandbox desktop --open
 ./assistant-sandbox nano
 ./assistant-sandbox nano -c 'printf "hello\n" > notes.txt; cat notes.txt'
 ```
 
-`--desktop` 启动 Debian 图形会话并打印 noVNC 地址。浏览器中的桌面包含 Bash 终端。可以用 `--dir` 共享工作区，用 `--disk` 保留已安装的软件和系统状态。
+`desktop` 启动 Debian 图形会话并打印 noVNC 地址。加上 `--open` 会在默认浏览器中打开桌面。浏览器可切换全屏和缩放，桌面包含 Bash 终端。可以用 `--dir` 共享工作区，用 `--disk` 保留已安装的软件和系统状态。
 
 Nano 为 Windows、macOS、Linux 和 Web 提供 Bash 兼容解释器、内置命令和虚拟文件系统。Nano 可以在各端运行同一套脚本和文件操作。`make nano` 生成独立的 `dist/assistant-nano`，构建只需要 Go。`make nano-web` 生成 `dist/nano-web`，通过 localhost 或 HTTPS 提供该目录即可打开浏览器终端。页面可将工作区快照保存到浏览器存储。
 
@@ -48,7 +50,7 @@ Rust 核心持有 `Sandbox`、`ShellSession` 和 `Execution`，并负责客体�
 
 三个示例都在同一个 Bash 中执行两次命令。第一次设置目录和变量，第二次打印 `hello from /tmp`。
 
-`0.2.0` 是首个直接绑定版本。`make release` 生成 Linux amd64 CLI、客体镜像、Go 静态库、Python wheel 和 npm 包。首版标签发布将 Linux amd64 的 Python 和 TypeScript SDK 上架 PyPI 和 npm。Windows amd64 通过独立 CI 验收。
+`make release` 生成 Linux amd64 CLI、客体镜像、Go 静态库、Python wheel 和 npm 包。标签工作流同时验收并发布 Windows amd64 CLI，并将 Linux amd64 的 Python 和 TypeScript SDK 发布到 PyPI 和 npm。
 
 连续 Bash 会话可通过 Go 的 `OpenShell`、Python 的 `open_shell` 或 TypeScript 的 `openShell` 打开。会话内多次执行共享目录、变量和函数。三个 SDK 均可在同一 sandbox 上操作桌面并获取截图。
 

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 use std::collections::HashMap;
 use std::io::{self, BufWriter, Read, Write};
 use std::net::Shutdown;

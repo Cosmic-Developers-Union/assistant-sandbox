@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 // Package native selects the guest shell exposed by the Linux CLI.
 package native
 

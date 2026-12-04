@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 // Package locks 实现 POSIX 字节范围文件锁的内核核心(I14):按
 // (inode, 范围) 记录持锁者(进程),读锁共享、写锁互斥;同进程
 // 范围合并/拆分;进程退出释放全部锁并唤醒阻塞的 SETLKW 等待者。

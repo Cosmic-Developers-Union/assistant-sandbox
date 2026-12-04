@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 # Regenerate the bundled UML kernel from a pinned Linux LTS release.
 set -eu
 export LC_ALL=C

@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 # Reproduce the kernel capability boundary used by the linux/amd64 backend.
 set -eu
 export LC_ALL=C

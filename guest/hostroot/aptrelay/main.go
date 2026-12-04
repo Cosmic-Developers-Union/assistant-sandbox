@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 //go:build linux
 
 // Command aptrelay runs inside the amd64 guest and forwards archive requests

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 #ifndef ASSISTANT_SANDBOX_H
 #define ASSISTANT_SANDBOX_H
 

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 // Package trace 实现受限的系统调用追踪(G08):记录 PID/TID、调用编号、
 // 返回结果与耗时,不记录任何缓冲区内容;记录条数有界,超出后丢弃最旧
 // 条目并计数,避免长时间运行的 VM 无界占用宿主内存。

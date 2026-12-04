@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 #define PY_SSIZE_T_CLEAN
 #include <Python.h>
 

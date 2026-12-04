@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 // Package sandbox exposes the Assistant Sandbox Rust runtime to Go.
 package sandbox
 

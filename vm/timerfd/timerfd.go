@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 // Package timerfd 实现 Linux timerfd(L10):把到期转化为可读事件
 // 的描述符——一次与周期计时、过期计数、poll/epoll 就绪通知与
 // 关闭唤醒,供事件循环使用。

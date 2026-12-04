@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 // Package network 是宿主网络出口适配器(M09):只在部署层建立宿主
 // TCP 连接;地址/端口/协议策略由 vm/net.EgressPolicy 在拨号前裁决。
 package network

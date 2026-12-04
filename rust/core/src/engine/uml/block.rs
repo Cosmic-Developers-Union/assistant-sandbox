@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 use std::{
     collections::BTreeMap,
     fs::{File, OpenOptions},
@@ -303,15 +305,21 @@ impl Memory {
 
 pub fn serve(mut channel: impl Read + Write, disk: Disk) -> io::Result<()> {
     let result = serve_requests(&mut channel, &disk);
-    result.and(disk.flush())
+    disk.flush()
+        .map_err(|error| io::Error::other(format!("flush QCOW2: {error}")))
+        .and(result)
 }
 
 fn serve_requests(channel: &mut (impl Read + Write), disk: &Disk) -> io::Result<()> {
     let mut header = [0; 16];
     let mut data = vec![0; 1 << 20];
     loop {
-        if channel.read(&mut header[..1])? == 0 {
-            return Ok(());
+        match channel.read(&mut header[..1]) {
+            Ok(0) => return Ok(()),
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) if peer_closed(&error) => return Ok(()),
+            Err(error) => return Err(error),
         }
         channel.read_exact(&mut header[1..])?;
         let offset = u64::from_le_bytes(header[..8].try_into().unwrap());
@@ -350,13 +358,33 @@ fn serve_requests(channel: &mut (impl Read + Write), disk: &Disk) -> io::Result<
                 _ => libc::EIO,
             },
         };
-        channel.write_all(&status.to_le_bytes())?;
-        if status == 0 && operation == 0 {
-            channel.write_all(data)?;
-        } else if status == libc::EIO {
+        let reply = channel.write_all(&status.to_le_bytes()).and_then(|()| {
+            if status == 0 && operation == 0 {
+                channel.write_all(data)
+            } else {
+                Ok(())
+            }
+        });
+        if status == libc::EIO {
             return result;
         }
+        // UML can power off with a reply still in flight after the guest has
+        // synced its filesystems. The completed request needs no reply then.
+        if let Err(error) = reply {
+            return if peer_closed(&error) {
+                Ok(())
+            } else {
+                Err(error)
+            };
+        }
     }
+}
+
+fn peer_closed(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::ConnectionReset | io::ErrorKind::BrokenPipe
+    )
 }
 
 fn error(error: qcow2_rs::error::Qcow2Error) -> io::Error {
@@ -364,5 +392,45 @@ fn error(error: qcow2_rs::error::Qcow2Error) -> io::Error {
         io::Error::from_raw_os_error(code)
     } else {
         io::Error::new(error.get_inner().kind(), error.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{net::Shutdown, os::unix::net::UnixStream};
+
+    #[test]
+    fn shutdown_during_reply_keeps_the_completed_write() {
+        // The unoptimized qcow2-rs futures need more than the test thread's
+        // default stack for allocating a cluster.
+        std::thread::Builder::new()
+            .stack_size(8 << 20)
+            .spawn(check_shutdown_during_reply)
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    fn check_shutdown_during_reply() {
+        let mut template = vec![0; 4 * PAGE];
+        Qcow2Header::format_qcow2(&mut template, 1 << 20, 16, 4, SECTOR).unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let image = directory.path().join("disk.qcow2");
+        let disk = Disk::persistent(&image, &template).unwrap();
+        let (host, mut guest) = UnixStream::pair().unwrap();
+        let mut header = [0; 16];
+        header[8..12].copy_from_slice(&(SECTOR as u32).to_le_bytes());
+        header[12..16].copy_from_slice(&1u32.to_le_bytes());
+        let payload = [42; SECTOR];
+        guest.write_all(&header).unwrap();
+        guest.write_all(&payload).unwrap();
+        guest.shutdown(Shutdown::Both).unwrap();
+
+        serve(host, disk).unwrap();
+        let disk = Disk::persistent(&image, &[]).unwrap();
+        let mut result = [0; SECTOR];
+        disk.read(&mut result, 0).unwrap();
+        assert_eq!(result, payload);
     }
 }

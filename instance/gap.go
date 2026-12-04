@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 package instance
 
 import "github.com/Cosmic-Developers-Union/assistant-sandbox/vm"

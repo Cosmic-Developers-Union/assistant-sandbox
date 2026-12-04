@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 // Package signalfd 实现 Linux signalfd(2) 的内核核心部分:
 // 被屏蔽的信号可以经由该文件描述符读取,并与 poll/epoll 的就绪通知集成。
 //

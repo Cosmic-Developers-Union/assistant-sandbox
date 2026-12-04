@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 // store.go 实现镜像发布槽(N12):更新前校验版本/架构/ABI/入口与
 // 文件摘要,失败不替换当前可用镜像;执行前可再次校验活动镜像。
 package image

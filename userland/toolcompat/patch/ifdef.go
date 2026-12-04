@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 package patch
 
 func ApplyIfdef(oldLines []string, oldNoFinalNewline bool, hunks []Hunk, opts ApplyOptions, define string) Result {

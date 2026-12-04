@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 // Package inotify 实现 Linux inotify(7) 所需子集的内核核心部分:
 // 监视表、事件队列、溢出与读取编码,并与 poll/epoll 的就绪通知集成。
 //

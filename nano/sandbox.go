@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 // Package nano runs a Bash-compatible shell and a virtual filesystem in-process.
 package nano
 

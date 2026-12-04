@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 """Verify the Windows CLI and retain its startup diagnostics on timeout."""
 
 from pathlib import Path

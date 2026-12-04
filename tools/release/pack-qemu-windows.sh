@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 # Package the Windows x64 TCG executable, its imported DLLs and PC boot ROMs.
 set -eu
 if [ "$#" -ne 1 ]; then

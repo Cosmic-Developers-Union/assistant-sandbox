@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 importScripts('wasm_exec.js');
 
 const go = new Go();

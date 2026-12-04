@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 
 if [ -f /assistant-import.tar ]; then
     /bin/busybox tar -x -f /assistant-import.tar -C /root

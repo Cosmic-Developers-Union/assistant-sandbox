@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 // Package host manages local sandbox resources independently of client connections.
 package host
 

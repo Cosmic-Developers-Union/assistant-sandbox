@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 """Pure statistical gate for paired performance samples.
 
 The functions in this module do not launch processes, read files, or consult a

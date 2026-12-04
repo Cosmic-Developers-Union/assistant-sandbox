@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 mod block;
 mod migration;
 
@@ -179,20 +181,20 @@ pub(super) fn run(
         }
         thread::sleep(Duration::from_millis(5));
     };
-    for disk in block {
+    for (index, disk) in block.into_iter().enumerate() {
         let result = disk
             .join()
             .map_err(|_| io::Error::other("disk worker stopped"))?;
         if status != 130 {
-            result?;
+            result.map_err(|error| io::Error::other(format!("UML disk {index}: {error}")))?;
         }
     }
-    for pipe in [output, diagnostics] {
+    for (stream, pipe) in [("stdout", output), ("stderr", diagnostics)] {
         let result = pipe
             .join()
             .map_err(|_| io::Error::other("console copy stopped"))?;
         if status != 130 {
-            result?;
+            result.map_err(|error| io::Error::other(format!("UML {stream}: {error}")))?;
         }
     }
     let log = kernel_log.join().unwrap_or_default();

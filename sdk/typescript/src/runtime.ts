@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { MAX_OUTPUT, type Options } from "./contract.ts";

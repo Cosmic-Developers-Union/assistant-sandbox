@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 """Real-PTY driver and Node interruption probe used by release checks."""
 
 from __future__ import annotations

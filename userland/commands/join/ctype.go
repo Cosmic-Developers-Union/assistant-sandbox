@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 package joincmd
 
 import "github.com/Cosmic-Developers-Union/assistant-sandbox/userland/toolcompat/locale"

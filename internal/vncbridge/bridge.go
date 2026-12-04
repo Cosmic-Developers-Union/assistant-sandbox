@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 // Package vncbridge carries RFB bytes over browser WebSockets.
 package vncbridge
 

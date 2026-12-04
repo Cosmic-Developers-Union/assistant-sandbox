@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 // Package mcpserver exposes a local sandbox to an MCP client over stdio.
 package mcpserver
 

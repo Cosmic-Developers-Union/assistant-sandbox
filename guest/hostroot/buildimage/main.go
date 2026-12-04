@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 // Command buildimage packages a sparse ext4 core as a compressed QCOW2 asset.
 package main
 

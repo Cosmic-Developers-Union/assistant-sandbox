@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 #[cfg(not(windows))]
 mod linux;
 #[cfg(windows)]

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 // manifest.go 定义版本化镜像清单(N01):记录架构、ABI、入口、文件
 // 权限与内容摘要、依赖,并支持启动前兼容性与摘要校验。
 package image

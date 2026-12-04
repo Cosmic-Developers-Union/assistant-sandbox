@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 // Package futex 实现 Linux futex 的内核核心部分(K05):按
 // {所有者,客体地址} 键控的等待队列与 WAIT/WAKE 原语。
 //

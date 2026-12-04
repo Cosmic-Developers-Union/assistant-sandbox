@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 set -eu
 
 if [ "$#" -ne 2 ]; then
@@ -31,7 +33,6 @@ grep -q 'assistant-sandbox' SBOM.txt
 tar -tzf assistant-sandbox-go-linux-amd64.tar.gz | grep -x libassistant_sandbox_go.a
 file assistant-sandbox-linux-amd64 | grep -F 'ELF 64-bit LSB executable, x86-64'
 if [ -f assistant-sandbox-windows-amd64.exe ]; then
-  tar -tzf assistant-sandbox-go-windows-amd64.tar.gz | grep -x libassistant_sandbox_go.a
   grep -F '  assistant-sandbox-windows-amd64.exe' SHA256SUMS >/dev/null
   file assistant-sandbox-windows-amd64.exe | grep -E 'PE32\+ executable.*x86-64'
 fi

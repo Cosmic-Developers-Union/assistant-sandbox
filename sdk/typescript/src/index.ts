@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
 export type { Mount, Options } from "./contract.ts";
 export { Host, HostSandbox, type HostEvent, type HostInfo } from "./host.ts";
 export {
