@@ -19,7 +19,17 @@ done
 
 [ "$(uname -s):$(uname -m)" = Linux:x86_64 ] || fail 'this installer requires Linux x86-64'
 [ -z "$version" ] || [ -z "$assets" ] || fail 'choose either --version or --asset-dir'
-repo=https://github.com/Cosmic-Developers-Union/assistant-sandbox/releases
+install_dir=${ASSISTANT_SANDBOX_INSTALL_DIR:-"$HOME/.local/bin"}
+mkdir -p -- "$install_dir"
+install_dir=$(cd "$install_dir" && pwd -P)
+repository=${ASSISTANT_SANDBOX_RELEASE_REPOSITORY:-}
+origin_file=$install_dir/.assistant-sandbox-release-repository
+if [ -z "$repository" ] && [ -f "$origin_file" ]; then
+  repository=$(cat -- "$origin_file")
+fi
+repository=${repository:-Cosmic-Developers-Union/assistant-sandbox}
+printf '%s\n' "$repository" | grep -Eq '^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$' || fail 'expected a GitHub release repository as OWNER/REPO'
+repo=https://github.com/$repository/releases
 release=$repo/latest/download
 if [ -n "$version" ]; then
   case "$version" in
@@ -41,38 +51,64 @@ receive() {
   fi
 }
 
-install_dir=${ASSISTANT_SANDBOX_INSTALL_DIR:-"$HOME/.local/bin"}
-mkdir -p -- "$install_dir"
-install_dir=$(cd "$install_dir" && pwd -P)
 stage=$(mktemp -d "$install_dir/.assistant-sandbox.XXXXXXXX")
 trap 'rm -rf -- "$stage"' 0
 trap 'exit 1' HUP INT TERM
 
-asset=assistant-sandbox-linux-amd64
 destination=$install_dir/assistant-sandbox
 receive SHA256SUMS "$stage/SHA256SUMS" || fail 'could not download SHA256SUMS'
-expected=$(awk -v asset="$asset" '
-  { name = $2; sub(/^\*/, "", name) }
-  name == asset { count++; if (length($1) == 64 && $1 !~ /[^0-9a-fA-F]/) hash = tolower($1) }
-  END { if (count != 1 || hash == "") exit 1; print hash }
-' "$stage/SHA256SUMS") || fail "SHA256SUMS must have one SHA-256 for $asset"
 
-matches_checksum() {
-  printf '%s  %s\n' "$expected" "$1" | (cd "$2" && sha256sum --check --status)
+release_checksum() {
+  awk -v asset="$1" -v optional="${2:-0}" '
+    { name = $2; sub(/^\*/, "", name) }
+    name == asset { count++; if (length($1) == 64 && $1 !~ /[^0-9a-fA-F]/) hash = tolower($1) }
+    END {
+      if (!count && optional) exit 0
+      if (count != 1 || hash == "") exit 1
+      print hash
+    }
+  ' "$stage/SHA256SUMS" || fail "SHA256SUMS must have one SHA-256 for $1"
 }
 
-if [ ! -L "$destination" ] && [ -f "$destination" ] && matches_checksum assistant-sandbox "$install_dir"; then
+matches_checksum() {
+  printf '%s  %s\n' "$1" "$2" | (cd "$3" && sha256sum --check --status)
+}
+
+asset=assistant-sandbox-cli-linux-amd64
+expected=$(release_checksum "$asset" 1) || exit 1
+if [ -n "$expected" ]; then
+  bundle_asset=assistant-sandbox-core-linux-amd64.bundle
+  bundle_hash=$(release_checksum "$bundle_asset") || exit 1
+  bundle_dir=$install_dir/.assistant-sandbox-bundles
+  bundle_file=$bundle_hash.bundle
+  mkdir -p -- "$bundle_dir"
+  if [ -f "$bundle_dir/$bundle_file" ] && matches_checksum "$bundle_hash" "$bundle_file" "$bundle_dir"; then
+    printf 'Reusing the installed guest bundle.\n'
+  else
+    printf 'Downloading or copying %s...\n' "$bundle_asset"
+    receive "$bundle_asset" "$stage/$bundle_file" || fail "could not download $bundle_asset"
+    matches_checksum "$bundle_hash" "$bundle_file" "$stage" || fail 'SHA-256 verification failed for the downloaded guest bundle'
+    mv -fT -- "$stage/$bundle_file" "$bundle_dir/$bundle_file"
+  fi
+else
+  asset=assistant-sandbox-linux-amd64
+  expected=$(release_checksum "$asset") || exit 1
+fi
+
+if [ ! -L "$destination" ] && [ -f "$destination" ] && matches_checksum "$expected" assistant-sandbox "$install_dir"; then
   chmod u+x "$destination"
   printf 'The selected version is already installed.\n'
 else
   printf 'Downloading or copying %s...\n' "$asset"
   receive "$asset" "$stage/assistant-sandbox" || fail "could not download $asset"
-  matches_checksum assistant-sandbox "$stage" || fail 'SHA-256 verification failed for the downloaded executable'
+  matches_checksum "$expected" assistant-sandbox "$stage" || fail 'SHA-256 verification failed for the downloaded executable'
   chmod 0755 "$stage/assistant-sandbox"
   mv -fT -- "$stage/assistant-sandbox" "$destination"
 fi
 printf 'assistant-sandbox standalone v1\n' > "$stage/install-marker"
 mv -fT -- "$stage/install-marker" "$install_dir/.assistant-sandbox-install"
+printf '%s\n' "$repository" > "$stage/release-repository"
+mv -fT -- "$stage/release-repository" "$origin_file"
 
 add_profile_line() {
   if ! grep -Fqx -- "$2" "$1" 2>/dev/null; then

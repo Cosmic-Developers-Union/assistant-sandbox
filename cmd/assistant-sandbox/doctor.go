@@ -63,7 +63,7 @@ func runDoctor(ctx context.Context, args []string, stdout, stderr io.Writer) (in
 		err = checkDoctorFile(r.Bundle)
 	}
 	if err != nil {
-		return 1, fmt.Errorf("bundle: use the complete release executable or fix ASSISTANT_SANDBOX_BUNDLE: %w", err)
+		return 1, fmt.Errorf("bundle: %w", err)
 	}
 	_, _ = fmt.Fprintf(stdout, "[ok] Bundle file readable: %s\n", r.Bundle)
 	if err := checkDoctorTemp(); err != nil {
@@ -85,7 +85,7 @@ func runDoctor(ctx context.Context, args []string, stdout, stderr io.Writer) (in
 		MemoryMiB: memoryBytes >> 20, Debug: *debug,
 	}, lockedWriter{mu: &output, writer: stderr})
 	if err != nil {
-		return 1, fmt.Errorf("guest startup (%s): check the release bundle and available memory; try doctor --memory 768m --debug: %w", selected, err)
+		return 1, fmt.Errorf("guest startup (%s): check the guest bundle and available memory; try doctor --memory 768m --debug: %w", selected, err)
 	}
 	_, _ = fmt.Fprintln(stdout, "[ok] Guest startup: command channel ready")
 	probeErr := doctorGuest(ctx, guest, stderr, &output)

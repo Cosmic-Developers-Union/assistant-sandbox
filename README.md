@@ -6,10 +6,10 @@ Assistant Sandbox 在 Windows x64 和 Linux x86-64 上启动独立的 Debian 13 
 
 ## 安装 Assistant Sandbox
 
-| 宿主平台 | 下载 | 默认执行引擎 |
+| 宿主平台 | CLI | 客体镜像包 |
 | --- | --- | --- |
-| Windows x64（amd64） | `assistant-sandbox-windows-amd64.exe` | 内嵌 QEMU TCG |
-| Linux x86-64（amd64） | `assistant-sandbox-linux-amd64` | 内嵌 UML |
+| Windows x64（amd64） | `assistant-sandbox-cli-windows-amd64.exe` | `assistant-sandbox-core-windows-amd64.bundle`，含 QEMU TCG |
+| Linux x86-64（amd64） | `assistant-sandbox-cli-linux-amd64` | `assistant-sandbox-core-linux-amd64.bundle`，含 UML 内核 |
 
 [完整安装指南](docs/installation.md) · [下载便携版](https://github.com/Cosmic-Developers-Union/assistant-sandbox/releases/latest) · [平台矩阵](docs/release/platform-matrix.md)
 
@@ -28,7 +28,7 @@ assistant-sandbox --version
 assistant-sandbox --dir "$($PWD.Path)" -c 'pwd; python3 --version; node --version'
 ```
 
-也可以直接运行下载的 `assistant-sandbox-windows-amd64.exe`。[Windows 安装、便携使用、固定版本和故障排查](docs/windows.md)
+手动安装时，把 CLI 和对应的 `.bundle` 放在同一个目录。[Windows 安装、便携使用、固定版本和故障排查](docs/windows.md)
 
 ### Linux x86-64 安装、使用和升级
 
@@ -41,7 +41,7 @@ curl -fsSL https://raw.githubusercontent.com/Cosmic-Developers-Union/assistant-s
 "$HOME/.local/bin/assistant-sandbox" --dir "$PWD" -c 'pwd; cat /etc/os-release'
 ```
 
-通过独立安装器安装后，用 `assistant-sandbox self update` 升级。也可以固定版本、自定义安装目录、使用离线安装或下载便携版。[升级、版本固定和卸载](docs/installation.md)
+通过独立安装器安装后，用 `assistant-sandbox self update` 升级。安装器按 SHA-256 复用已有镜像，镜像相同时只需下载新 CLI。旧版内嵌镜像的安装首次迁移时，请重新运行上面的安装脚本。[升级、版本固定和卸载](docs/installation.md)
 
 ## 用 Bash 运行命令和开发工具
 
@@ -75,7 +75,7 @@ Rust 核心持有 `Sandbox`、`ShellSession` 和 `Execution`，并负责客体�
 | Python | `assistant_sandbox.Runtime` | [Python](sdk/python/README.md) |
 | TypeScript | `import { Runtime } from "assistant-sandbox"`（Node.js 22+） | [TypeScript](sdk/typescript/README.md) |
 
-三个 SDK 接收客体镜像路径。Linux 可以使用发布的 `assistant-sandbox-core-linux-amd64.bundle`，也可以直接读取独立 CLI 内嵌的镜像。Windows SDK 从 Windows CLI 读取客体镜像和内嵌 QEMU。
+三个 SDK 接收客体镜像路径。Linux 使用 `assistant-sandbox-core-linux-amd64.bundle`，Windows 使用 `assistant-sandbox-core-windows-amd64.bundle`。
 
 三个示例都在同一个 Bash 中执行两次命令。第一次设置目录和变量，第二次打印 `hello from /tmp`。
 
@@ -91,7 +91,7 @@ Rust 核心持有 `Sandbox`、`ShellSession` 和 `Execution`，并负责客体�
 
 Linux x86-64 需要 Go、Rust、C 工具链、Python 3、Make 和 Docker。在仓库根目录运行 `make build`，然后执行 `./assistant-sandbox doctor`。GitHub Actions 从源码生成镜像并构建发布产物。
 
-在 Linux 构建机安装 MinGW-w64 GCC、7-Zip 和 `x86_64-pc-windows-gnu` Rust target 后，运行 `make windows` 生成 `dist/assistant-sandbox-windows-amd64.exe`。Windows 和 Linux 的 QEMU 路线支持 `--dir`、`--read-only` 和 QCOW2。Windows 可执行文件内置 QEMU。[QEMU Windows 运行文件来源](https://qemu.weilnetz.de/w64/2026/)
+在 Linux 构建机安装 MinGW-w64 GCC、7-Zip 和 `x86_64-pc-windows-gnu` Rust target 后，运行 `make windows` 在 `dist/` 生成 Windows CLI 和镜像包。`make windows-cli` 可针对现有镜像单独构建 CLI。[发布产物和独立包仓库](docs/release/manifest.md) · [QEMU Windows 运行文件来源](https://qemu.weilnetz.de/w64/2026/)
 
 | 路径 | 内容 |
 | --- | --- |

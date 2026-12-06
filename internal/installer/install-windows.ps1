@@ -106,6 +106,22 @@ function Receive-ReleaseAsset($Name, $Destination) {
     }
 }
 
+function Get-ReleaseChecksum($Name, [switch]$Optional) {
+    $pattern = '^([0-9a-fA-F]{64})\s+\*?' + [regex]::Escape($Name) + '\s*$'
+    $entries = @(Select-String -LiteralPath $checksums -Pattern $pattern)
+    if ($Optional -and $entries.Count -eq 0) { return }
+    if ($entries.Count -ne 1) { throw "SHA256SUMS must have one entry for $Name." }
+    return $entries[0].Matches[0].Groups[1].Value.ToLowerInvariant()
+}
+
+function Move-VerifiedReleaseAsset($Source, $Destination) {
+    if (Test-Path -LiteralPath $Destination -PathType Leaf) {
+        [IO.File]::Replace($Source, $Destination, [NullString]::Value)
+    } else {
+        [IO.File]::Move($Source, $Destination)
+    }
+}
+
 try {
     Write-InstallLog "Starting Windows installer. Log: $logFile"
     $architecture = $env:PROCESSOR_ARCHITEW6432
@@ -114,16 +130,21 @@ try {
         throw 'The Assistant Sandbox installer requires Windows x64.'
     }
 
-    $repository = 'Cosmic-Developers-Union/assistant-sandbox'
-    $assetName = 'assistant-sandbox-windows-amd64.exe'
+    $installDir = $env:ASSISTANT_SANDBOX_INSTALL_DIR
+    if (-not $installDir) { $installDir = Join-Path $env:LOCALAPPDATA 'Programs\AssistantSandbox' }
+    $installDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($installDir)
+    $originFile = Join-Path $installDir '.assistant-sandbox-release-repository'
+    $repository = $env:ASSISTANT_SANDBOX_RELEASE_REPOSITORY
+    if (-not $repository -and (Test-Path -LiteralPath $originFile -PathType Leaf)) {
+        $repository = (Get-Content -Raw -LiteralPath $originFile).Trim()
+    }
+    if (-not $repository) { $repository = 'Cosmic-Developers-Union/assistant-sandbox' }
+    if ($repository -notmatch '^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$') { throw 'Expected a GitHub release repository as OWNER/REPO.' }
     $releaseUrl = "https://github.com/$repository/releases/latest/download"
     if ($Version) {
         $tag = [Uri]::EscapeDataString($Version)
         $releaseUrl = "https://github.com/$repository/releases/download/$tag"
     }
-    $installDir = $env:ASSISTANT_SANDBOX_INSTALL_DIR
-    if (-not $installDir) { $installDir = Join-Path $env:LOCALAPPDATA 'Programs\AssistantSandbox' }
-    $installDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($installDir)
     $destination = Join-Path $installDir 'assistant-sandbox.exe'
     Write-InstallLog "Install directory: $installDir"
     New-Item -ItemType Directory -Path $installDir -Force | Out-Null
@@ -132,10 +153,30 @@ try {
 
     $checksums = Join-Path $stage 'SHA256SUMS'
     Receive-ReleaseAsset 'SHA256SUMS' $checksums
-    $pattern = '^([0-9a-fA-F]{64})\s+\*?' + [regex]::Escape($assetName) + '\s*$'
-    $entries = @(Select-String -LiteralPath $checksums -Pattern $pattern)
-    if ($entries.Count -ne 1) { throw "SHA256SUMS must have one entry for $assetName." }
-    $expected = $entries[0].Matches[0].Groups[1].Value
+    $assetName = 'assistant-sandbox-cli-windows-amd64.exe'
+    $expected = Get-ReleaseChecksum $assetName -Optional
+    if ($expected) {
+        $bundleAsset = 'assistant-sandbox-core-windows-amd64.bundle'
+        $bundleHash = Get-ReleaseChecksum $bundleAsset
+        $bundleDir = Join-Path $installDir '.assistant-sandbox-bundles'
+        New-Item -ItemType Directory -Path $bundleDir -Force | Out-Null
+        $bundle = Join-Path $bundleDir "$bundleHash.bundle"
+        if ((Test-Path -LiteralPath $bundle -PathType Leaf) -and
+            (Get-FileHash -LiteralPath $bundle -Algorithm SHA256).Hash -eq $bundleHash) {
+            Write-InstallLog 'Reusing the installed guest bundle.'
+        } else {
+            $stagedBundle = Join-Path $stage $bundleAsset
+            Receive-ReleaseAsset $bundleAsset $stagedBundle
+            Write-InstallLog "Verifying SHA-256 for $bundleAsset"
+            if ((Get-FileHash -LiteralPath $stagedBundle -Algorithm SHA256).Hash -ne $bundleHash) {
+                throw "SHA-256 verification failed for $bundleAsset. Retry with files from the same release."
+            }
+            Move-VerifiedReleaseAsset $stagedBundle $bundle
+        }
+    } else {
+        $assetName = 'assistant-sandbox-windows-amd64.exe'
+        $expected = Get-ReleaseChecksum $assetName
+    }
 
     if ((Test-Path -LiteralPath $destination -PathType Leaf) -and
         (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash -eq $expected) {
@@ -147,18 +188,15 @@ try {
         if ((Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash -ne $expected) {
             throw "SHA-256 verification failed for $assetName. Retry with files from the same release."
         }
-        if (Test-Path -LiteralPath $destination -PathType Leaf) {
-            try {
-                [IO.File]::Replace($download, $destination, [NullString]::Value)
-            } catch {
-                throw "Could not replace $destination. Close running Assistant Sandbox sessions and retry. $($_.Exception.Message)"
-            }
-        } else {
-            [IO.File]::Move($download, $destination)
+        try {
+            Move-VerifiedReleaseAsset $download $destination
+        } catch {
+            throw "Could not replace $destination. Close running Assistant Sandbox sessions and retry. $($_.Exception.Message)"
         }
     }
 
     Set-Content -LiteralPath (Join-Path $installDir '.assistant-sandbox-install') -Encoding Ascii -Value 'assistant-sandbox standalone v1'
+    Set-Content -LiteralPath $originFile -Encoding Ascii -Value $repository
     if ($env:ASSISTANT_SANDBOX_NO_MODIFY_PATH -ne '1') {
         Write-InstallLog 'Checking the current user PATH'
         $pathSeparator = [IO.Path]::PathSeparator

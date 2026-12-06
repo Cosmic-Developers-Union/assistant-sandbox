@@ -17,6 +17,8 @@ try {
     }
     New-Item -ItemType Directory -Path "$stage\sdk\python\src", "$stage\tests\acceptance", "$stage\scratch" -Force | Out-Null
     Copy-Item $Binary "$stage\assistant-sandbox.exe"
+    $bundle = Join-Path (Split-Path -Parent (Resolve-Path -LiteralPath $Binary).Path) 'assistant-sandbox-core-windows-amd64.bundle'
+    if (Test-Path -LiteralPath $bundle -PathType Leaf) { Copy-Item -LiteralPath $bundle -Destination $stage }
     Copy-Item "$workspace\sdk\python\src\assistant_sandbox" "$stage\sdk\python\src" -Recurse
     Copy-Item "$PSScriptRoot\platform-check.py", "$PSScriptRoot\host-check.py" "$stage\tests\acceptance"
     $sid = "*" + $user.SID.Value

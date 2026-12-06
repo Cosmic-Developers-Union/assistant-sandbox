@@ -5,6 +5,10 @@ SDK_VERSION := $(shell sed -n 's/^version = "\([^"]*\)"$$/\1/p' rust/Cargo.toml)
 VERSION ?= $(shell git describe --tags --dirty --match "v$(SDK_VERSION)" 2>/dev/null || \
 	printf 'v%s-dev.%s' "$(SDK_VERSION)" "$$(git describe --always --dirty --match "v$(SDK_VERSION)" 2>/dev/null || printf local)")
 CLI_OUTPUT ?= assistant-sandbox
+LINUX_CLI ?= dist/assistant-sandbox-cli-linux-amd64
+LINUX_BUNDLE ?= dist/assistant-sandbox-core-linux-amd64.bundle
+WINDOWS_CLI ?= dist/assistant-sandbox-cli-windows-amd64.exe
+WINDOWS_BUNDLE ?= dist/assistant-sandbox-core-windows-amd64.bundle
 NANO_OUTPUT ?= dist/assistant-nano$(shell go env GOEXE)
 GOLANGCI_LINT_VERSION := v2.14.0
 CARGO ?= cargo
@@ -28,7 +32,7 @@ define stamp-native-library
 		mv -f "sdk/go/z_native_$(2)_amd64.go.tmp" "sdk/go/z_native_$(2)_amd64.go"
 endef
 
-.PHONY: build guest-assets rootfs install release windows nano nano-web clean lint test test-sdks toolchain offline-check getting-started perf-native native-go sdk-packages
+.PHONY: build guest-assets rootfs install release linux-release linux-cli linux-bundle windows windows-cli windows-bundle windows-native nano nano-web clean lint test test-sdks toolchain offline-check getting-started perf-native native-go sdk-packages
 
 build: guest-assets native-go
 	@set -e; output=$$(mktemp "$(CLI_OUTPUT).tmp.XXXXXX"); trap 'rm -f "$$output"' EXIT; \
@@ -56,20 +60,48 @@ install: build
 release:
 	sh tools/release/build-release.sh dist "$(VERSION)"
 
-# Build a self-contained Windows amd64 executable from Linux.
-windows: guest-assets native-go
+linux-bundle: guest-assets native-go
+	@mkdir -p "$(dir $(LINUX_BUNDLE))"
+	@set -e; output=$$(mktemp "$(LINUX_BUNDLE).tmp.XXXXXX"); trap 'rm -f "$$output"' EXIT; \
+		python3 tools/pack-bundle.py "$$output" "$(SDK_BIN_DIR)/assistant-sandbox-guest-agent"; \
+		chmod 0644 "$$output"; mv -f "$$output" "$(LINUX_BUNDLE)"
+
+linux-release: linux-bundle
+	$(MAKE) linux-cli
+
+linux-cli: native-go
+	@mkdir -p "$(dir $(LINUX_CLI))"
+	@set -e; digest=$$(sha256sum < "$(LINUX_BUNDLE)"); digest=$${digest%% *}; \
+		output=$$(mktemp "$(LINUX_CLI).tmp.XXXXXX"); trap 'rm -f "$$output"' EXIT; \
+		CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build -trimpath -tags netgo,osusergo \
+		-ldflags "-linkmode external -extldflags -static -X main.version=$(VERSION) -X main.bundleDigest=$$digest" \
+		-o "$$output" ./cmd/assistant-sandbox; \
+		chmod 0755 "$$output"; mv -f "$$output" "$(LINUX_CLI)"
+
+windows: windows-bundle
+	$(MAKE) windows-cli
+
+windows-native:
 	@CC_x86_64_pc_windows_gnu="$(WINDOWS_CC)" AR_x86_64_pc_windows_gnu="$(WINDOWS_AR)" \
 		CARGO_TARGET_DIR="$(CURDIR)/rust/target" CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="$(WINDOWS_CC)" RUSTFLAGS='-C target-feature=+crt-static' \
 		$(CARGO) build --release --locked --manifest-path rust/Cargo.toml --target $(WINDOWS_TARGET) -p assistant-sandbox-go
 	$(call stamp-native-library,rust/target/$(WINDOWS_TARGET)/release/libassistant_sandbox_go.a,windows)
-	@mkdir -p dist
-	@set -e; stage=$$(mktemp -d dist/.windows.XXXXXX); trap 'rm -rf "$$stage"' EXIT; \
+windows-bundle: guest-assets native-go
+	@mkdir -p "$(dir $(WINDOWS_BUNDLE))"
+	@set -e; stage=$$(mktemp -d "$(dir $(WINDOWS_BUNDLE)).windows.XXXXXX"); trap 'rm -rf "$$stage"' EXIT; \
 		sh tools/release/pack-qemu-windows.sh "$$stage/qemu.tar.gz"; \
-		CGO_ENABLED=1 GOOS=windows GOARCH=amd64 CC="$(WINDOWS_CC)" go build -trimpath -ldflags "-linkmode external -extldflags -static -X main.version=$(VERSION)" \
-		-o "$$stage/assistant-sandbox.exe" ./cmd/assistant-sandbox; \
-		python3 tools/pack-bundle.py "$$stage/assistant-sandbox.exe" \
+		python3 tools/pack-bundle.py "$$stage/windows.bundle" \
 		"$(SDK_BIN_DIR)/assistant-sandbox-guest-agent" --qemu "$$stage/qemu.tar.gz"; \
-		mv -f "$$stage/assistant-sandbox.exe" dist/assistant-sandbox-windows-amd64.exe
+		mv -f "$$stage/windows.bundle" "$(WINDOWS_BUNDLE)"
+
+windows-cli: windows-native
+	@mkdir -p "$(dir $(WINDOWS_CLI))"
+	@set -e; digest=$$(sha256sum < "$(WINDOWS_BUNDLE)"); digest=$${digest%% *}; \
+		stage=$$(mktemp -d "$(dir $(WINDOWS_CLI)).windows.XXXXXX"); trap 'rm -rf "$$stage"' EXIT; \
+		CGO_ENABLED=1 GOOS=windows GOARCH=amd64 CC="$(WINDOWS_CC)" go build -trimpath \
+		-ldflags "-linkmode external -extldflags -static -X main.version=$(VERSION) -X main.bundleDigest=$$digest" \
+		-o "$$stage/assistant-sandbox.exe" ./cmd/assistant-sandbox; \
+		mv -f "$$stage/assistant-sandbox.exe" "$(WINDOWS_CLI)"
 
 nano:
 	mkdir -p "$(dir $(NANO_OUTPUT))"

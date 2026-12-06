@@ -76,7 +76,7 @@ jobs:
           touch "$output/assistant-sandbox-stale.tgz" "$output/assistant_sandbox-stale.whl"
           GOOS=darwin GOARCH=arm64 sh tools/release/build-release.sh "$output" ci
           rm "$output/assistant-sandbox-stale.tgz" "$output/assistant_sandbox-stale.whl"
-          chmod 0644 "$output/assistant-sandbox-linux-amd64"
+          chmod 0644 "$output/assistant-sandbox-cli-linux-amd64"
           sh tests/acceptance/verify-download.sh "$output" ci
       - uses: actions/upload-artifact@v4
         if: always()

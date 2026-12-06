@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"runtime"
 	"sync"
 	"time"
 
@@ -15,16 +17,40 @@ import (
 	"github.com/spf13/pflag"
 )
 
+// Split release builds set this to the SHA-256 of their default guest bundle.
+var bundleDigest string
+
 func cliRuntime() (sandbox.Runtime, error) {
-	bundle := os.Getenv("ASSISTANT_SANDBOX_BUNDLE")
-	if bundle == "" {
-		var err error
-		bundle, err = os.Executable()
-		if err != nil {
+	if bundle := os.Getenv("ASSISTANT_SANDBOX_BUNDLE"); bundle != "" {
+		return sandbox.Runtime{Bundle: bundle}, nil
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		return sandbox.Runtime{}, err
+	}
+	executable, err = filepath.EvalSymlinks(executable)
+	if err != nil {
+		return sandbox.Runtime{}, err
+	}
+	// Developer and older portable builds still carry their own image.
+	if bundleDigest == "" {
+		return sandbox.Runtime{Bundle: executable}, nil
+	}
+	directory := filepath.Dir(executable)
+	asset := fmt.Sprintf("assistant-sandbox-core-%s-%s.bundle", runtime.GOOS, runtime.GOARCH)
+	for _, candidate := range []string{
+		filepath.Join(directory, ".assistant-sandbox-bundles", bundleDigest+".bundle"),
+		filepath.Join(directory, asset),
+	} {
+		info, err := os.Stat(candidate)
+		if err == nil && info.Mode().IsRegular() {
+			return sandbox.Runtime{Bundle: candidate}, nil
+		}
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return sandbox.Runtime{}, err
 		}
 	}
-	return sandbox.Runtime{Bundle: bundle}, nil
+	return sandbox.Runtime{}, fmt.Errorf("guest bundle missing; rerun the installer, put %s beside the CLI, or set ASSISTANT_SANDBOX_BUNDLE", asset)
 }
 
 func sdkMounts(volumes []diskMount) []sandbox.Mount {

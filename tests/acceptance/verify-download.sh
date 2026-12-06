@@ -13,7 +13,7 @@ version=$2
 cd "$directory"
 
 for asset in \
-  assistant-sandbox-linux-amd64 \
+  assistant-sandbox-cli-linux-amd64 \
   assistant-sandbox-core-linux-amd64.bundle \
   assistant-sandbox-go-linux-amd64.tar.gz \
   assistant_sandbox-*.whl \
@@ -33,29 +33,38 @@ sha256sum -c SHA256SUMS
 grep -q 'assistant-sandbox' SBOM.txt
 
 tar -tzf assistant-sandbox-go-linux-amd64.tar.gz | grep -x libassistant_sandbox_go.a
-file assistant-sandbox-linux-amd64 | grep -F 'ELF 64-bit LSB executable, x86-64'
-if [ -f assistant-sandbox-windows-amd64.exe ]; then
-  grep -F '  assistant-sandbox-windows-amd64.exe' SHA256SUMS >/dev/null
-  file assistant-sandbox-windows-amd64.exe | grep -E 'PE32\+ executable.*x86-64'
+cli=assistant-sandbox-cli-linux-amd64
+bundle=assistant-sandbox-core-linux-amd64.bundle
+file "$cli" | grep -F 'ELF 64-bit LSB executable, x86-64'
+test "$(stat -c %s "$cli")" -lt "$(stat -c %s "$bundle")"
+if [ -f assistant-sandbox-cli-windows-amd64.exe ]; then
+  windows_cli=assistant-sandbox-cli-windows-amd64.exe
+  windows_bundle=assistant-sandbox-core-windows-amd64.bundle
+  grep -F "  $windows_cli" SHA256SUMS >/dev/null
+  grep -F "  $windows_bundle" SHA256SUMS >/dev/null
+  file "$windows_cli" | grep -E 'PE32\+ executable.*x86-64'
+  test "$(stat -c %s "$windows_cli")" -lt "$(stat -c %s "$windows_bundle")"
 fi
 
-chmod a+x assistant-sandbox-linux-amd64
-actual=$(PATH=/nonexistent ./assistant-sandbox-linux-amd64 --version)
+chmod a+x "$cli"
+actual=$(PATH=/nonexistent "./$cli" --version)
 test "$actual" = "assistant-sandbox $version"
-PATH=/nonexistent ./assistant-sandbox-linux-amd64 doctor --memory 768m --dir "$PWD"
+PATH=/nonexistent "./$cli" doctor --memory 768m --dir "$PWD"
 install_stage=$(mktemp -d)
 trap 'rm -rf "$install_stage"' EXIT
 ASSISTANT_SANDBOX_INSTALL_DIR="$install_stage/bin" ASSISTANT_SANDBOX_NO_MODIFY_PATH=1 \
   sh ./install.sh --asset-dir "$PWD"
 installed="$install_stage/bin/assistant-sandbox"
+mkdir "$install_stage/cli-assets"
+cp "$cli" SHA256SUMS "$install_stage/cli-assets/"
 cp "$installed" "$installed.previous"
 printf 'previous fixture' >> "$installed.previous"
 mv -f "$installed.previous" "$installed"
-"$installed" self update --asset-dir "$PWD"
-cmp "$installed" assistant-sandbox-linux-amd64
-actual=$(PATH=/nonexistent ./assistant-sandbox-linux-amd64 exec 'printf sdk-ok')
+"$installed" self update --asset-dir "$install_stage/cli-assets"
+cmp "$installed" "$cli"
+actual=$(PATH=/nonexistent "$installed" exec 'printf sdk-ok')
 test "$actual" = sdk-ok
 actual=$(ASSISTANT_SANDBOX_BUNDLE="$PWD/assistant-sandbox-core-linux-amd64.bundle" \
-    PATH=/nonexistent ./assistant-sandbox-linux-amd64 exec 'printf core-ok')
+    PATH=/nonexistent "./$cli" exec 'printf core-ok')
 test "$actual" = core-ok
 echo "release download verification passed: $version"

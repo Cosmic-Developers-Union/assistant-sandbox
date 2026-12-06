@@ -18,6 +18,7 @@ printf '%s  %s\n' 5bcf9eed634e8575a37b74f445af41a2fe4106da512d0c30c368301d4c1050
 7z x -y "-o$stage/full" "$installer" 'qemu-system-x86_64.exe' '*.dll' VERSION COPYING COPYING.LIB README.rst \
     'share/bios-256k.bin' 'share/linuxboot_dma.bin' 'share/kvmvapic.bin' >/dev/null
 python3 - "$stage/full" "$output" <<'PY'
+import gzip
 from pathlib import Path
 import re
 import subprocess
@@ -42,7 +43,13 @@ while pending:
         if path:
             pending.append(path)
 
-with tarfile.open(sys.argv[2], "w:gz") as archive:
+def normalize(entry):
+    entry.uid = entry.gid = entry.mtime = 0
+    entry.uname = entry.gname = ""
+    return entry
+
+with open(sys.argv[2], "wb") as output, gzip.GzipFile(fileobj=output, mode="wb", filename="", mtime=0) as compressed, \
+        tarfile.open(fileobj=compressed, mode="w") as archive:
     for member in sorted(files):
-        archive.add(root / member, arcname=member, recursive=False)
+        archive.add(root / member, arcname=member, recursive=False, filter=normalize)
 PY

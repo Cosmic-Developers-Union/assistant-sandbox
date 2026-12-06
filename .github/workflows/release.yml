@@ -11,6 +11,9 @@ concurrency:
 jobs:
   windows:
     uses: ./.github/workflows/windows.yml
+    with:
+      bundle-tag: ${{ vars.GUEST_BUNDLE_RELEASE_TAG }}
+      bundle-repository: ${{ vars.GUEST_BUNDLE_REPOSITORY || github.repository }}
 
   release:
     needs: windows
@@ -43,18 +46,22 @@ jobs:
           echo "$zig_dir" >> "$GITHUB_PATH"
       - name: Build release CLIs and SBOM
         shell: bash
+        env:
+          ASB_GUEST_BUNDLE_TAG: ${{ vars.GUEST_BUNDLE_RELEASE_TAG }}
+          ASB_GUEST_BUNDLE_REPOSITORY: ${{ vars.GUEST_BUNDLE_REPOSITORY || github.repository }}
+          GH_TOKEN: ${{ github.token }}
         run: sh tools/release/build-release.sh dist "${GITHUB_REF_NAME}"
       - uses: actions/download-artifact@v4
         with:
           name: assistant-sandbox-windows-amd64
           path: dist
-      - name: Record the verified Windows executable
+      - name: Record the verified Windows CLI and guest bundle
         working-directory: dist
-        run: sha256sum assistant-sandbox-windows-amd64.exe >> SHA256SUMS
+        run: sha256sum assistant-sandbox-cli-windows-amd64.exe assistant-sandbox-core-windows-amd64.bundle >> SHA256SUMS
       - name: Verify the Linux executable and registry packages
         run: |
           root="$PWD/dist"
-          ASSISTANT_SANDBOX_BUNDLE="$root/assistant-sandbox-linux-amd64" go test -p 4 ./...
+          ASSISTANT_SANDBOX_BUNDLE="$root/assistant-sandbox-core-linux-amd64.bundle" go test -p 4 ./...
           cargo test --locked --workspace --manifest-path rust/Cargo.toml
           python -m pip install --no-deps "$root"/*-manylinux_2_28_x86_64.whl
           ASSISTANT_SANDBOX_BUNDLE="$root/assistant-sandbox-core-linux-amd64.bundle" \
@@ -103,9 +110,9 @@ jobs:
         run: |
           download="$RUNNER_TEMP/release-download"
           PATH=/nonexistent /usr/bin/python3 tests/acceptance/pty-node-check.py \
-            "$download/assistant-sandbox-linux-amd64" "$RUNNER_TEMP/release-pty/guest.log"
+            "$download/assistant-sandbox-cli-linux-amd64" "$RUNNER_TEMP/release-pty/guest.log"
           PATH=/nonexistent /usr/bin/python3 tests/acceptance/mcp-check.py \
-            "$download/assistant-sandbox-linux-amd64"
+            "$download/assistant-sandbox-cli-linux-amd64"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -129,6 +136,20 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: gh release edit "$RELEASE_TAG" --draft=false
+
+  packages:
+    if: ${{ vars.PACKAGE_RELEASE_REPOSITORY != '' }}
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish verified artifacts to the package repository
+        env:
+          SOURCE_RELEASE_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.PACKAGE_RELEASE_TOKEN }}
+          PACKAGE_REPOSITORY: ${{ vars.PACKAGE_RELEASE_REPOSITORY }}
+        run: sh tools/release/publish-packages.sh "$GITHUB_REPOSITORY" "$PACKAGE_REPOSITORY" "$GITHUB_REF_NAME"
 
   pypi:
     runs-on: ubuntu-latest

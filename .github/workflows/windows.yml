@@ -8,6 +8,14 @@ on:
         description: Build and test the Windows SDK packages
         type: boolean
         default: false
+      bundle-tag:
+        description: Reuse the verified guest bundle from this release
+        type: string
+        default: ''
+      bundle-repository:
+        description: GitHub repository hosting the guest bundle release
+        type: string
+        default: ''
 permissions:
   contents: read
 jobs:
@@ -27,11 +35,23 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y gcc-mingw-w64-x86-64-posix
       - name: Build the Windows executable
-        run: make windows
+        env:
+          BUNDLE_TAG: ${{ inputs.bundle-tag }}
+          BUNDLE_REPOSITORY: ${{ inputs.bundle-repository || github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -n "$BUNDLE_TAG" ]; then
+            sh tools/release/download-bundle.sh "$BUNDLE_REPOSITORY" "$BUNDLE_TAG" windows dist/assistant-sandbox-core-windows-amd64.bundle
+            make windows-cli
+          else
+            make windows
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: assistant-sandbox-windows-amd64
-          path: dist/assistant-sandbox-windows-amd64.exe
+          path: |
+            dist/assistant-sandbox-cli-windows-amd64.exe
+            dist/assistant-sandbox-core-windows-amd64.bundle
           compression-level: 0
           if-no-files-found: error
 
@@ -54,23 +74,23 @@ jobs:
         id: windows_cli
         run: |
           if ($env:GITHUB_REF_TYPE -eq 'tag') {
-            $actual = & ./assistant-sandbox-windows-amd64.exe --version
+            $actual = & ./assistant-sandbox-cli-windows-amd64.exe --version
             if ($LASTEXITCODE -ne 0 -or $actual -ne "assistant-sandbox $env:GITHUB_REF_NAME") {
               throw "Unexpected Windows CLI version: $actual"
             }
           }
-          python -X utf8 tests/acceptance/windows-cli-check.py ./assistant-sandbox-windows-amd64.exe
+          python -X utf8 tests/acceptance/windows-cli-check.py ./assistant-sandbox-cli-windows-amd64.exe
       - name: Verify PowerShell install and upgrade
         shell: powershell
-        run: ./tests/acceptance/windows-install-check.ps1 ./assistant-sandbox-windows-amd64.exe
+        run: ./tests/acceptance/windows-install-check.ps1 ./assistant-sandbox-cli-windows-amd64.exe
       - name: Verify Windows operation as a standard user
-        run: ./tests/acceptance/windows-standard-user.ps1 ./assistant-sandbox-windows-amd64.exe
+        run: ./tests/acceptance/windows-standard-user.ps1 ./assistant-sandbox-cli-windows-amd64.exe
       - name: Build and verify Windows native SDK packages
         if: ${{ inputs.verify-sdk && !cancelled() && steps.windows_cli.conclusion == 'success' }}
         shell: bash
         run: |
           sh tools/release/build-sdk-packages.sh dist/sdk python
-          ASSISTANT_SANDBOX_BUNDLE="$(pwd -W)/assistant-sandbox-windows-amd64.exe"
+          ASSISTANT_SANDBOX_BUNDLE="$(pwd -W)/assistant-sandbox-core-windows-amd64.bundle"
           export ASSISTANT_SANDBOX_BUNDLE
           python -m pip install --no-deps dist/sdk/*.whl
           python -m unittest discover -s sdk/python/tests

@@ -14,4 +14,4 @@ go run ./sdk/go/examples/shell ./assistant-sandbox
 CGO_ENABLED=1 CGO_LDFLAGS="-L/absolute/path/to/library" go build ./...
 ```
 
-Linux amd64 可使用发布的 `assistant-sandbox-core-linux-amd64.bundle`。Windows amd64 使用发布的 Windows CLI 作为镜像来源，使用 MinGW-w64 GCC 链接静态库。
+Linux amd64 使用 `assistant-sandbox-core-linux-amd64.bundle`，Windows amd64 使用 `assistant-sandbox-core-windows-amd64.bundle`。Windows 使用 MinGW-w64 GCC 链接静态库。

@@ -1,6 +1,6 @@
 # 在 Windows x64 安装、使用和升级 Assistant Sandbox
 
-Assistant Sandbox Windows x64 版自带 QEMU TCG、Linux 内核和 Debian 13 镜像。普通 Windows 用户可以从 PowerShell 启动 Bash、运行脚本或打开浏览器桌面。运行发行版无需开启 WSL、Hyper-V 或 Docker。
+Assistant Sandbox Windows x64 版分为 CLI 和客体镜像包。镜像包含 QEMU TCG、Linux 内核和 Debian 13。普通 Windows 用户可以从 PowerShell 启动 Bash、运行脚本或打开浏览器桌面。运行发行版无需开启 WSL、Hyper-V 或 Docker。
 
 ## 安装到当前用户
 
@@ -43,10 +43,10 @@ assistant-sandbox --dir "$($PWD.Path)" --disk "$systemDisk"
 ## 更新或升级 Windows CLI
 
 1. 在 Bash 中执行 `exit`，关闭正在运行的沙箱和桌面会话。
-2. 运行 `assistant-sandbox self update`，并等待安装器报告结果。旧版本也可以重新运行安装脚本。
+2. 运行 `assistant-sandbox self update`，并等待安装器报告结果。本地已有同一 SHA-256 的镜像时，只下载 CLI。首次从内嵌镜像版迁移时，重新运行本页的安装脚本。
 3. 运行 `assistant-sandbox --version` 和 `assistant-sandbox doctor`，然后用原来的 `--dir` 和 `--disk` 路径启动项目。
 
-使用 `-Version` 可以固定到已发布标签。离线安装时，把该发行版的 EXE 和 `SHA256SUMS` 放在同一个目录，并通过 `-AssetDirectory` 指向它。
+使用 `-Version` 可以固定到已发布标签。离线安装时，把该发行版的 CLI、Windows `.bundle` 和 `SHA256SUMS` 放在同一个目录，并通过 `-AssetDirectory` 指向它。
 
 ```powershell
 .\install-windows.ps1 -Version vX.Y.Z
@@ -55,14 +55,14 @@ assistant-sandbox --dir "$($PWD.Path)" --disk "$systemDisk"
 
 ## 便携运行
 
-只下载 `assistant-sandbox-windows-amd64.exe` 即可直接运行。可以用 `Get-FileHash -Algorithm SHA256 .\assistant-sandbox-windows-amd64.exe` 核对同一发行版的 `SHA256SUMS`。
+下载 `assistant-sandbox-cli-windows-amd64.exe` 和 `assistant-sandbox-core-windows-amd64.bundle`，并把它们放在同一个目录。可以用 `Get-FileHash -Algorithm SHA256` 核对同一发行版的 `SHA256SUMS`。
 
 ```powershell
-.\assistant-sandbox-windows-amd64.exe --version
-.\assistant-sandbox-windows-amd64.exe --dir "$($PWD.Path)" -c 'echo sandbox-ok'
+.\assistant-sandbox-cli-windows-amd64.exe --version
+.\assistant-sandbox-cli-windows-amd64.exe --dir "$($PWD.Path)" -c 'echo sandbox-ok'
 ```
 
-升级便携版时，先退出沙箱，再用新发行版的 EXE 替换旧文件。
+升级便携版时，先退出沙箱，再使用新发行版配套的 CLI 和镜像文件。
 
 ## 故障排查
 

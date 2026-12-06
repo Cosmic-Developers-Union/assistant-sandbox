@@ -3,7 +3,14 @@
 param([Parameter(Mandatory = $true)][string]$Binary)
 
 $ErrorActionPreference = 'Stop'
+$bundleAsset = 'assistant-sandbox-core-windows-amd64.bundle'
+$bundle = Join-Path (Split-Path -Parent (Resolve-Path -LiteralPath $Binary).Path) $bundleAsset
+$bundleHash = $null
 $assetName = 'assistant-sandbox-windows-amd64.exe'
+if (Test-Path -LiteralPath $bundle -PathType Leaf) {
+    $bundleHash = (Get-FileHash -LiteralPath $bundle -Algorithm SHA256).Hash.ToLowerInvariant()
+    $assetName = 'assistant-sandbox-cli-windows-amd64.exe'
+}
 $binaryHash = (Get-FileHash -LiteralPath $Binary -Algorithm SHA256).Hash
 $installer = Join-Path $PSScriptRoot '../../internal/installer/install-windows.ps1'
 $originalLocalAppData = $env:LOCALAPPDATA
@@ -17,13 +24,26 @@ try {
     $assetDir = Join-Path $fixture 'assets'
     New-Item -ItemType Directory -Path $assetDir -Force | Out-Null
     Copy-Item -LiteralPath $Binary -Destination (Join-Path $assetDir $assetName)
-    Set-Content -LiteralPath (Join-Path $assetDir 'SHA256SUMS') -Value "$binaryHash  $assetName" -Encoding Ascii
+    $checksums = Join-Path $assetDir 'SHA256SUMS'
+    Set-Content -LiteralPath $checksums -Value "$binaryHash  $assetName" -Encoding Ascii
+    if ($bundleHash) {
+        Copy-Item -LiteralPath $bundle -Destination $assetDir
+        Add-Content -LiteralPath $checksums -Value "$bundleHash  $bundleAsset" -Encoding Ascii
+    }
     $env:LOCALAPPDATA = $fixture
     $installed = Join-Path $fixture 'Programs\AssistantSandbox\assistant-sandbox.exe'
 
     & ([scriptblock]::Create((Get-Content -Raw -LiteralPath $installer))) -AssetDirectory $assetDir
     if ((Get-Command assistant-sandbox.exe).Source -ne $installed) { throw 'Installed executable was not found on PATH.' }
     if ((& $installed --version) -ne $expectedVersion) { throw 'Unexpected installed version.' }
+    if ($bundleHash) {
+        $cachedBundle = Join-Path (Split-Path -Parent $installed) ".assistant-sandbox-bundles\$bundleHash.bundle"
+        if ((Get-FileHash -LiteralPath $cachedBundle).Hash -ne $bundleHash) { throw 'Wrong cached bundle.' }
+        # The app must upgrade and start using only the verified local image.
+        Remove-Item -LiteralPath (Join-Path $assetDir $bundleAsset)
+        & $installed doctor --memory 768m
+        if ($LASTEXITCODE -ne 0) { throw 'Installed CLI could not start the cached bundle.' }
+    }
 
     Move-Item -LiteralPath $installed -Destination "$installed.previous"
     Set-Content -LiteralPath $installed -Value 'previous version' -Encoding Ascii
@@ -55,6 +75,7 @@ try {
     $badAssets = Join-Path $fixture 'invalid-assets'
     New-Item -ItemType Directory -Path $badAssets | Out-Null
     Set-Content -LiteralPath (Join-Path $badAssets 'SHA256SUMS') -Value "$('0' * 64)  $assetName" -Encoding Ascii
+    if ($bundleHash) { Add-Content -LiteralPath (Join-Path $badAssets 'SHA256SUMS') -Value "$bundleHash  $bundleAsset" -Encoding Ascii }
     Set-Content -LiteralPath (Join-Path $badAssets $assetName) -Value 'invalid download' -Encoding Ascii
     try {
         & $installer -AssetDirectory $badAssets

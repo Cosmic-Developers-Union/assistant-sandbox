@@ -12,6 +12,6 @@ pip install assistant-sandbox
 python sdk/python/examples/shell.py ./assistant-sandbox-core-linux-amd64.bundle
 ```
 
-Windows amd64 可传入下载的 `assistant-sandbox-windows-amd64.exe` 读取内嵌镜像。从源码开发时，使用 `make sdk-packages` 构建本机 wheel。
+Windows amd64 可传入下载的 `assistant-sandbox-core-windows-amd64.bundle`。从源码开发时，使用 `make sdk-packages` 构建本机 wheel。
 
 社区使用适用 [PolyForm Noncommercial 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0)。商业使用需要与项目权利人另行签署商业授权协议。
