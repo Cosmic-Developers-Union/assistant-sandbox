@@ -10,7 +10,7 @@
 | macOS | amd64、arm64 | 待实现执行后端，CI 检查 Nano 的 amd64 和 arm64 交叉构建 |
 | Android | amd64、arm64 | 待实现执行后端，CI 检查 Nano 的 arm64 交叉构建 |
 
-`make release` 构建 Linux amd64 CLI、客体镜像、Go 静态库、PyO3 wheel 和 Node-API npm 包，并生成 SHA256 与依赖清单。`make windows` 构建 Windows amd64 CLI。标签工作流在 Windows 上验证标准用户启动、Shell 和桌面，再将 Windows 与 Linux 的可执行文件发布到同一个 GitHub Release。发布工作流从草稿重新下载文件并核对摘要与架构，在 Linux 上运行 Bash、Node、MCP 和桌面验收。
+`make release` 构建 Linux amd64 CLI、客体镜像、Go 静态库、PyO3 wheel 和 Node-API npm 包，打包 Windows 安装脚本，并生成 SHA256 与依赖清单。`make windows` 构建 Windows amd64 CLI。标签工作流验证 Windows 安装、升级、`doctor` 及标准用户会话，再将 Windows 与 Linux 的可执行文件发布到同一个 GitHub Release。发布工作流从草稿重新下载文件并核对摘要与架构，在 Linux 上运行 Bash、Node、MCP 和桌面验收。[Windows 安装和升级](../windows.md)
 
 标签发布验收完成后，GitHub Actions 将 Linux amd64 Python wheel 上传到 PyPI，并将含 Linux amd64 Node-API 模块的包上传到 npm。Linux 构建工具需要 Zig 和 cargo-zigbuild，Python wheel 使用 `manylinux_2_28_x86_64`。
 

@@ -207,10 +207,16 @@ if __name__ == "__main__":
     parser.add_argument("--online", action="store_true")
     parser.add_argument("--standard-user", action="store_true")
     args = parser.parse_args()
+    binary = str(args.binary.resolve())
     if args.standard_user:
         import ctypes
 
         assert os.name == "nt" and not ctypes.windll.shell32.IsUserAnAdmin(), "an elevated token cannot verify standard-user operation"
         if not ctypes.windll.kernel32.GetConsoleCP():
             assert ctypes.windll.kernel32.AllocConsole(), "a console is required for CTRL_BREAK cleanup"
-    check(str(args.binary.resolve()), args.engine, args.browser, args.online)
+        with tempfile.TemporaryDirectory(prefix="sandbox doctor ") as workspace:
+            subprocess.run(
+                [binary, "doctor", "--memory", "768m", "--dir", workspace],
+                stdin=subprocess.DEVNULL, check=True, timeout=100,
+            )
+    check(binary, args.engine, args.browser, args.online)

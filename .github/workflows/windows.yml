@@ -60,6 +60,9 @@ jobs:
             }
           }
           python -X utf8 tests/acceptance/windows-cli-check.py ./assistant-sandbox-windows-amd64.exe
+      - name: Verify PowerShell install and upgrade
+        shell: powershell
+        run: ./tests/acceptance/windows-install-check.ps1 ./assistant-sandbox-windows-amd64.exe
       - name: Verify Windows operation as a standard user
         run: ./tests/acceptance/windows-standard-user.ps1 ./assistant-sandbox-windows-amd64.exe
       - name: Build and verify Windows native SDK packages

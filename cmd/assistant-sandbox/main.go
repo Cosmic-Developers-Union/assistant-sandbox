@@ -42,6 +42,9 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	if len(args) > 0 && args[0] == "exec" {
 		return runSDKCLI(ctx, args[1:], stdout, stderr)
 	}
+	if len(args) > 0 && args[0] == "doctor" {
+		return runDoctor(ctx, args[1:], stdout, stderr)
+	}
 	if len(args) > 0 && args[0] == "bash" {
 		args = args[1:]
 	}
@@ -73,6 +76,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	}
 	if *help {
 		_, _ = fmt.Fprintln(stderr, "assistant-sandbox exec --help   并发执行命令")
+		_, _ = fmt.Fprintln(stderr, "assistant-sandbox doctor       检查安装、客体启动和共享工作区")
 		_, _ = fmt.Fprintln(stderr, "assistant-sandbox mcp --help    启动 MCP 服务\nassistant-sandbox serve        启动本地 Host API\nassistant-sandbox desktop      启动 Debian 桌面\nassistant-sandbox nano         启动轻量 Shell")
 		flags.PrintDefaults()
 		return 0, nil

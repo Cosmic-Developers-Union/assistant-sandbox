@@ -6,10 +6,10 @@
 from pathlib import Path
 import subprocess
 import sys
-from tempfile import TemporaryFile
+from tempfile import TemporaryDirectory, TemporaryFile
 
 
-def check(binary, arguments, expected, *, expected_code=0, expected_stderr=None):
+def check(binary, arguments, expected, *, expected_code=0, expected_stderr=None, stdout_contains=False):
     print(f"Running {arguments!r}", flush=True)
     with TemporaryFile() as output, TemporaryFile() as diagnostics:
         try:
@@ -27,9 +27,11 @@ def check(binary, arguments, expected, *, expected_code=0, expected_stderr=None)
             for data, destination in ((stdout, sys.stdout), (stderr, sys.stderr)):
                 if data:
                     print(data.decode("utf-8", errors="replace").rstrip("\n"), file=destination, flush=True)
-        assert (result.returncode, stdout.strip()) == (expected_code, expected), (
-            result.returncode, stdout, stderr
-        )
+        assert result.returncode == expected_code, (result.returncode, stdout, stderr)
+        if stdout_contains:
+            assert expected in stdout, (stdout, stderr)
+        else:
+            assert stdout.strip() == expected, (stdout, stderr)
         if expected_stderr is not None:
             assert expected_stderr in stderr, stderr
 
@@ -45,3 +47,13 @@ if __name__ == "__main__":
     )
     check(binary, ["exec", "--memory", "768m", "printf sdk-ok"], b"sdk-ok")
     check(binary, ["nano", "-c", "echo nano-ok > test; cat test"], b"nano-ok")
+    with TemporaryDirectory(prefix="sandbox workspace ") as workspace:
+        check(
+            binary, ["doctor", "--memory", "768m", "--dir", workspace],
+            b"[ok] Guest shutdown", stdout_contains=True,
+        )
+        check(
+            binary, ["doctor", "--dir", str(Path(workspace) / "missing")],
+            b"[ok] Host:", expected_code=1, expected_stderr=b"workspace: pass an existing",
+            stdout_contains=True,
+        )

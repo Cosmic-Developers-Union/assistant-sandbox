@@ -1,6 +1,8 @@
-# 快速开始
+# 从源码构建并运行 Assistant Sandbox
 
-在 Linux amd64 上安装 Go、Make 和 Docker，再执行以下命令。首次构建会生成客体内核和 Debian 镜像。
+预编译发行版的安装和升级步骤见 [Windows x64 指南](windows.md) 和 [Linux x86-64 安装说明](../README.md#linux-x86-64-安装使用和升级)。以下命令用于从源码构建。
+
+在 Linux amd64 上安装 Go、Rust、C 工具链、Python 3、Make 和 Docker，再执行以下命令。首次构建会生成客体内核和 Debian 镜像。
 
 ```sh
 make build

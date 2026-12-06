@@ -1,42 +1,67 @@
-# Assistant Sandbox
+# Assistant Sandbox — 面向 AI Agent 和开发者的本地 Linux 沙箱
 
-Assistant Sandbox 启动独立的 Linux 客体，默认使用 Debian 13（trixie）与 glibc。Linux amd64 默认使用 UML。Windows amd64 使用软件模拟的 QEMU TCG，构建产物包含 Linux 客体内核、Debian 镜像和 QEMU 运行文件。
+Assistant Sandbox 在 Windows x64 和 Linux x86-64 上启动独立的 Debian 13 虚拟机。你可以运行 Bash、Python 和 Node.js，共享指定的项目目录，通过浏览器打开 Linux 桌面，或通过 MCP、Go、Python 和 TypeScript SDK 集成到自动化工作流。
 
-## 快速开始
+**Assistant Sandbox is a local Debian 13 VM sandbox for AI agents and developers, with a Bash CLI, browser desktop, MCP server, and Go, Python, and TypeScript SDKs.**
 
-从 [GitHub Releases](https://github.com/Cosmic-Developers-Union/assistant-sandbox/releases/latest) 下载对应的独立可执行文件。Linux amd64 下载 `assistant-sandbox-linux-amd64`，执行 `chmod +x assistant-sandbox-linux-amd64` 后即可启动。Windows amd64 在 PowerShell 中运行 `.\assistant-sandbox-windows-amd64.exe`。
+## 安装 Assistant Sandbox
 
-Linux amd64 源码构建需要 Go、Rust、C 工具链、Python 3、Make 和 Docker。GitHub Actions 从源码生成镜像并构建发布产物。
+| 宿主平台 | 下载 | 默认执行引擎 |
+| --- | --- | --- |
+| Windows x64（amd64） | `assistant-sandbox-windows-amd64.exe` | 内嵌 QEMU TCG |
+| Linux x86-64（amd64） | `assistant-sandbox-linux-amd64` | 内嵌 UML |
+
+[下载最新发行版](https://github.com/Cosmic-Developers-Union/assistant-sandbox/releases/latest) · [完整平台矩阵](docs/release/platform-matrix.md)
+
+### Windows x64 安装、使用和升级
+
+从发行版下载 `install-windows.ps1`，在 PowerShell 中运行它。脚本校验 `SHA256SUMS`，安装到当前用户目录，并将 `assistant-sandbox` 加入用户 PATH。退出正在运行的沙箱后，重新运行同一脚本即可升级。
+
+```powershell
+.\install-windows.ps1
+assistant-sandbox --version
+assistant-sandbox doctor
+assistant-sandbox --dir "$($PWD.Path)" -c 'pwd; python3 --version; node --version'
+```
+
+也可以直接运行下载的 `assistant-sandbox-windows-amd64.exe`。[Windows 安装、便携使用、固定版本和故障排查](docs/windows.md)
+
+### Linux x86-64 安装、使用和升级
+
+下载 `assistant-sandbox-linux-amd64`。以下命令在当前用户目录安装或替换可执行文件。升级时先退出正在运行的沙箱，再执行相同的安装命令。
 
 ```sh
-make build
-./assistant-sandbox
-./assistant-sandbox --dir "$PWD" -c 'pwd; cat /etc/os-release; df -hT "$PWD"'
+install -Dm755 assistant-sandbox-linux-amd64 "$HOME/.local/bin/assistant-sandbox"
+"$HOME/.local/bin/assistant-sandbox" --version
+"$HOME/.local/bin/assistant-sandbox" doctor
+"$HOME/.local/bin/assistant-sandbox" --dir "$PWD" -c 'pwd; cat /etc/os-release'
 ```
+
+如需直接输入 `assistant-sandbox`，将 `$HOME/.local/bin` 加入 PATH。也可以执行 `chmod +x assistant-sandbox-linux-amd64` 后从下载目录运行。
+
+## 用 Bash 运行命令和开发工具
 
 默认进入 Bash，也可用 `--shell sh`。基础环境包含 Python（pip、venv 和开发头文件）、Node.js 与 npm，以及 GCC、G++、Make、pkg-config、TinyCC、Git、curl、SSH 客户端和 `tree`、`ps`、`top` 等常用工具。用 `--no-pty --session` 从标准输入执行连续命令。
 
 `exec` 在同一客体内并发执行最多八段 Bash 脚本。每段脚本单独流式输出，多段脚本的输出带命令编号。单条命令的 stdout 或 stderr 超过 64 KiB 时，`exec` 返回失败状态。
 
 ```sh
-./assistant-sandbox exec --dir "$PWD" 'sleep 1; echo first' 'python3 --version'
+assistant-sandbox exec --dir "$PWD" 'sleep 1; echo first' 'python3 --version'
 ```
 
 ## 桌面和 Nano
 
 ```sh
-./assistant-sandbox desktop --open
-./assistant-sandbox nano
-./assistant-sandbox nano -c 'printf "hello\n" > notes.txt; cat notes.txt'
+assistant-sandbox desktop --open
+assistant-sandbox nano
+assistant-sandbox nano -c 'printf "hello\n" > notes.txt; cat notes.txt'
 ```
 
 `desktop` 启动 Debian 图形会话并打印 noVNC 地址。加上 `--open` 会在默认浏览器中打开桌面。浏览器可切换全屏和缩放，桌面包含 Bash 终端。可以用 `--dir` 共享工作区，用 `--disk` 保留已安装的软件和系统状态。
 
 Nano 为 Windows、macOS、Linux 和 Web 提供 Bash 兼容解释器、内置命令和虚拟文件系统。Nano 可以在各端运行同一套脚本和文件操作。`make nano` 生成独立的 `dist/assistant-nano`，构建只需要 Go。`make nano-web` 生成 `dist/nano-web`，通过 localhost 或 HTTPS 提供该目录即可打开浏览器终端。页面可将工作区快照保存到浏览器存储。
 
-Windows amd64 构建使用 `make windows`。在 Linux 构建机安装 MinGW-w64 GCC、7-Zip 和 `x86_64-pc-windows-gnu` Rust target 后，产物位于 `dist/assistant-sandbox-windows-amd64.exe`。Windows 和 Linux 的 QEMU 路线支持 `--dir`、`--read-only` 和 QCOW2。Windows 可执行文件内置 [QEMU 运行文件](https://qemu.weilnetz.de/w64/2026/)。
-
-## SDK
+## SDK、MCP 和 Host API
 
 Rust 核心持有 `Sandbox`、`ShellSession` 和 `Execution`，并负责客体启动、并发执行、工作区和 QCOW2。Go 通过 cgo 调用 C ABI，Python 加载 PyO3 扩展，TypeScript 加载 Node-API 模块。CLI 通过 Go SDK 静态链接同一 Rust 核心。
 
@@ -58,7 +83,11 @@ Rust 核心持有 `Sandbox`、`ShellSession` 和 `Execution`，并负责客体�
 
 `assistant-sandbox serve` 提供带身份验证的本地 Host API。三个 SDK、MCP 和浏览器可以按 ID 接入同一台客体，命令事件也可从指定序号继续读取。 [Host API](docs/runtime/sessions.md#host-api)
 
-## 仓库布局
+## 从源码构建
+
+Linux x86-64 需要 Go、Rust、C 工具链、Python 3、Make 和 Docker。在仓库根目录运行 `make build`，然后执行 `./assistant-sandbox doctor`。GitHub Actions 从源码生成镜像并构建发布产物。
+
+在 Linux 构建机安装 MinGW-w64 GCC、7-Zip 和 `x86_64-pc-windows-gnu` Rust target 后，运行 `make windows` 生成 `dist/assistant-sandbox-windows-amd64.exe`。Windows 和 Linux 的 QEMU 路线支持 `--dir`、`--read-only` 和 QCOW2。Windows 可执行文件内置 QEMU。[QEMU Windows 运行文件来源](https://qemu.weilnetz.de/w64/2026/)
 
 | 路径 | 内容 |
 | --- | --- |
@@ -86,6 +115,20 @@ Rust 核心持有 `Sandbox`、`ShellSession` 和 `Execution`，并负责客体�
 ```
 
 当前后端支持一个客体 CPU，默认内存为 4 GiB，可用 `--memory 512m` 等形式指定。
+
+## 常见问题
+
+### Windows 上需要 WSL、Hyper-V、Docker 或管理员权限吗？
+
+运行 Windows x64 发行版无需 WSL、Hyper-V、Docker 或管理员权限。发行版通过内嵌的 QEMU TCG 运行 Debian 13。Docker 用于从源码构建客体镜像。
+
+### 怎样保留项目文件和用 APT 安装的软件？
+
+用 `--dir` 把项目文件保存在宿主目录，用 `--disk` 把客体系统修改保存在独立的 QCOW2 文件。升级 CLI 后继续传入相同的路径即可复用数据。[存储和目录](#存储和目录)
+
+### CLI 能启动，但 Debian 客体启动失败怎么办？
+
+先运行 `assistant-sandbox doctor --debug`。它会检查宿主、可执行文件或镜像的可读性、临时目录、客体启动、Bash 执行和关机。若怀疑内存不足，可加 `--memory 768m`。若怀疑项目目录权限，可加 `--dir` 检查只读挂载。[Windows 故障排查](docs/windows.md#故障排查)
 
 ## 平台设计
 

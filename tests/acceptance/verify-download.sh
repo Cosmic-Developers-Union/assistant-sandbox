@@ -18,6 +18,7 @@ for asset in \
   assistant-sandbox-go-linux-amd64.tar.gz \
   assistant_sandbox-*.whl \
   assistant-sandbox-*.tgz \
+  install-windows.ps1 \
   LICENSE \
   SBOM.txt \
   SHA256SUMS; do
@@ -40,6 +41,7 @@ fi
 chmod a+x assistant-sandbox-linux-amd64
 actual=$(PATH=/nonexistent ./assistant-sandbox-linux-amd64 --version)
 test "$actual" = "assistant-sandbox $version"
+PATH=/nonexistent ./assistant-sandbox-linux-amd64 doctor --memory 768m --dir "$PWD"
 actual=$(PATH=/nonexistent ./assistant-sandbox-linux-amd64 exec 'printf sdk-ok')
 test "$actual" = sdk-ok
 actual=$(ASSISTANT_SANDBOX_BUNDLE="$PWD/assistant-sandbox-core-linux-amd64.bundle" \

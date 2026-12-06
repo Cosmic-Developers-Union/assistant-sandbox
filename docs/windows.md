@@ -1,0 +1,72 @@
+# 在 Windows x64 安装、使用和升级 Assistant Sandbox
+
+Assistant Sandbox Windows x64 版自带 QEMU TCG、Linux 内核和 Debian 13 镜像。普通 Windows 用户可以从 PowerShell 启动 Bash、运行脚本或打开浏览器桌面。运行发行版无需开启 WSL、Hyper-V 或 Docker。
+
+## 安装到当前用户
+
+从 GitHub Releases 下载 `install-windows.ps1`。在下载目录打开 PowerShell 后执行以下命令。脚本下载 `assistant-sandbox-windows-amd64.exe` 和 `SHA256SUMS`，校验文件后安装到 `$env:LOCALAPPDATA\Programs\AssistantSandbox\assistant-sandbox.exe`，并将目录添加到当前用户的 PATH。[下载 PowerShell 安装脚本](https://github.com/Cosmic-Developers-Union/assistant-sandbox/releases/latest/download/install-windows.ps1) · [查看发行版](https://github.com/Cosmic-Developers-Union/assistant-sandbox/releases/latest)
+
+```powershell
+.\install-windows.ps1
+assistant-sandbox --version
+assistant-sandbox doctor
+```
+
+如果 PowerShell 因下载标记拒绝执行，请在确认脚本来源并检查脚本后对该文件运行 `Unblock-File -LiteralPath .\install-windows.ps1`。如果单位策略仍禁止执行 PowerShell 脚本，可使用下方的便携模式。
+
+## 运行 Bash、共享项目和打开桌面
+
+先将 PowerShell 切到你的项目目录。传给 `-c` 的 Bash 脚本使用单引号，避免 PowerShell 提前展开脚本中的 `$变量`。
+
+```powershell
+assistant-sandbox --dir "$($PWD.Path)"
+assistant-sandbox --dir "$($PWD.Path)" -c 'pwd; cat /etc/os-release; python3 --version; node --version'
+assistant-sandbox desktop --dir "$($PWD.Path)" --open
+```
+
+`--dir` 将 Windows 目录挂载到 `/root/workspace`。如只需读取项目文件，可加 `--read-only`。NTFS 工作区沿用 Windows 权限和大小写规则；需要 Linux 文件权限或符号链接时，可使用独立 QCOW2 工作盘。[存储说明](../README.md#存储和目录)
+
+在当前项目目录之外创建独立的系统盘目录，可以保留客体中通过 APT 安装的软件。
+
+```powershell
+$dataDir = Join-Path $env:LOCALAPPDATA 'AssistantSandbox\Data'
+New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
+$systemDisk = Join-Path $dataDir 'debian.qcow2'
+assistant-sandbox --dir "$($PWD.Path)" --disk "$systemDisk"
+```
+
+## 更新或升级 Windows CLI
+
+1. 在 Bash 中执行 `exit`，关闭正在运行的沙箱和桌面会话。
+2. 重新运行 `.\install-windows.ps1`。脚本获取最新正式版，校验成功后替换原可执行文件，已安装相同文件时跳过下载。
+3. 运行 `assistant-sandbox --version` 和 `assistant-sandbox doctor`，然后用原来的 `--dir` 和 `--disk` 路径启动项目。
+
+使用 `-Version` 可以固定到已发布标签。离线安装时，把该发行版的 EXE 和 `SHA256SUMS` 放在同一个目录，并通过 `-AssetDirectory` 指向它。
+
+```powershell
+.\install-windows.ps1 -Version vX.Y.Z
+.\install-windows.ps1 -AssetDirectory .\release-assets
+```
+
+## 便携运行
+
+只下载 `assistant-sandbox-windows-amd64.exe` 即可直接运行。可以用 `Get-FileHash -Algorithm SHA256 .\assistant-sandbox-windows-amd64.exe` 核对同一发行版的 `SHA256SUMS`。
+
+```powershell
+.\assistant-sandbox-windows-amd64.exe --version
+.\assistant-sandbox-windows-amd64.exe --dir "$($PWD.Path)" -c 'echo sandbox-ok'
+```
+
+升级便携版时，先退出沙箱，再用新发行版的 EXE 替换旧文件。
+
+## 故障排查
+
+| 现象 | 操作 |
+| --- | --- |
+| 找不到 `assistant-sandbox`，或仍执行旧版 | 用 `Get-Command assistant-sandbox -All` 查看命令实际指向，重新打开 PowerShell，或直接运行安装目录中的 EXE。 |
+| `doctor` 显示 `guest startup` 或启动超时 | 运行 `assistant-sandbox doctor --memory 768m --debug`，查看客体启动日志。检查可用内存及 `TEMP` 所在本地磁盘的剩余空间。 |
+| `doctor` 显示 `workspace` | 运行 `assistant-sandbox doctor --dir "$($PWD.Path)" --debug`，并确认当前 Windows 用户可以读取所选目录。诊断使用只读挂载。 |
+| 升级时无法替换 EXE | 退出所有 Assistant Sandbox 进程后重试，包括用 CLI 打开的桌面或 Host API 会话。 |
+| 旧发行版没有 `doctor` | 直接用 `-c 'echo sandbox-ok'` 测试客体，或升级到提供 `doctor` 的版本。 |
+
+需要提交问题时，附上 `assistant-sandbox --version` 的输出、运行命令和 `doctor --debug` 日志。[反馈问题](https://github.com/Cosmic-Developers-Union/assistant-sandbox/issues)
