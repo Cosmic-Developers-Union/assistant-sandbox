@@ -6,6 +6,8 @@
 - github.com/coder/websocket v1.8.15，ISC。完整许可见 [coder-websocket-LICENSE](licenses/coder-websocket-LICENSE)。
 - mvdan.cc/sh/v3 v3.14.0，BSD-3-Clause。来源：https://github.com/mvdan/sh/tree/v3.14.0 ，完整许可见 [mvdan-sh-LICENSE](licenses/mvdan-sh-LICENSE)。
 - github.com/mattn/go-runewidth v0.0.23，MIT。来源：https://github.com/mattn/go-runewidth/tree/v0.0.23 ，完整许可见 [go-runewidth-LICENSE](licenses/go-runewidth-LICENSE)。
+- github.com/spf13/cobra v1.10.2，Apache-2.0。完整许可见 [spf13-cobra-LICENSE](licenses/spf13-cobra-LICENSE)。
+- github.com/inconshreveable/mousetrap v1.1.0（间接），Apache-2.0。完整许可见 [mousetrap-LICENSE](licenses/mousetrap-LICENSE)。
 - github.com/spf13/pflag v1.0.10，BSD-3-Clause。来源：https://github.com/spf13/pflag/tree/v1.0.10 ，完整许可见 [spf13-pflag-LICENSE](licenses/spf13-pflag-LICENSE)。
 - golang.org/x/crypto v0.56.0，BSD-3-Clause(Go 许可)。来源：https://cs.opensource.google/go/x/crypto/+/v0.56.0 ，完整许可见 [x-crypto-LICENSE](licenses/x-crypto-LICENSE)。
 - github.com/klauspost/compress v1.20.5，BSD-3-Clause（`zstd` 等包；`gzhttp` 子包为 Apache-2.0）。来源：https://github.com/klauspost/compress/tree/v1.20.5 ，完整许可见 [klauspost-compress-LICENSE](licenses/klauspost-compress-LICENSE)。

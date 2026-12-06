@@ -35,6 +35,8 @@ zig_lib=$(zig env | sed -n 's/^[[:space:]]*\.lib_dir = "\([^"]*\)",$/\1/p')
         --target x86_64-unknown-linux-gnu --edges normal
     printf '\nLinux CLI C runtime and unwinder (Zig %s)\n' "$(zig version)"
     cat "$zig_lib/libc/musl/COPYRIGHT" "$zig_lib/libunwind/LICENSE.TXT"
+    printf '\nCobra and mousetrap licenses\n'
+    cat licenses/spf13-cobra-LICENSE licenses/mousetrap-LICENSE
 } >> "$staging/SBOM.txt"
 (
   cd "$staging"

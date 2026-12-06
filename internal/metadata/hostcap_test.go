@@ -20,6 +20,8 @@ var hostImportAllowlist = map[string]map[string]bool{
 		"sdk/go/examples/shell/main.go":              true,
 		"cmd/assistant-nano/main.go":                 true,
 		"cmd/assistant-sandbox/exec.go":              true,
+		"cmd/assistant-sandbox/bundle.go":            true,
+		"cmd/assistant-sandbox/images.go":            true,
 		"cmd/assistant-sandbox/doctor.go":            true,
 		"cmd/assistant-sandbox/self.go":              true,
 		"cmd/assistant-sandbox/main.go":              true,
@@ -136,6 +138,10 @@ func TestHostCapabilitiesAreAllowlisted(t *testing.T) {
 			return err
 		}
 		if entry.IsDir() {
+			switch path {
+			case filepath.Join(root, ".agents", "skills"), filepath.Join(root, ".claude", "skills"):
+				return filepath.SkipDir
+			}
 			switch entry.Name() {
 			case ".git", "licenses", "docs", "testdata", "var", "vendor":
 				return filepath.SkipDir

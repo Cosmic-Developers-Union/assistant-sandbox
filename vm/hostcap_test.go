@@ -102,6 +102,10 @@ func TestVMProductionCodeHasNoAmbientHostImports(t *testing.T) {
 			return err
 		}
 		if d.IsDir() {
+			switch path {
+			case filepath.Join("..", ".agents", "skills"), filepath.Join("..", ".claude", "skills"):
+				return filepath.SkipDir
+			}
 			// model/ 是 A06/A07 的契约套件与参考实现宿主侧替身
 			// (入口 Suite(t *testing.T,…)),只在宿主测试进程运行,
 			// 永不进入客体执行;与 internal/、test/ 同属测试基础设施。
