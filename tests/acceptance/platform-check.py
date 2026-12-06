@@ -118,7 +118,13 @@ budget = int(sys.argv[1])
 title_pattern = 'Sandbox Platform Preview'
 profile = Path('/tmp/browser-check-profile')
 profile.mkdir(exist_ok=True)
-(profile / 'user.js').write_text('user_pref("browser.shell.checkDefaultBrowser", false);\n')
+# Keep first-run UI and speculative processes out of the single-page test.
+(profile / 'user.js').write_text("""
+user_pref("browser.shell.checkDefaultBrowser", false);
+user_pref("browser.aboutwelcome.enabled", false);
+user_pref("browser.newtab.preload", false);
+user_pref("dom.ipc.processPrelaunch.enabled", false);
+""")
 log_path = Path('/tmp/firefox-check.log')
 with log_path.open('wb') as log:
     started = time.monotonic()
