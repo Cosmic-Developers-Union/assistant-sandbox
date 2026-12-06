@@ -18,6 +18,13 @@ from threading import Thread
 from time import monotonic, sleep
 from urllib.request import urlopen
 
+from browser_preview import (
+    BROWSER_COMMAND_TIMEOUT_MS,
+    PREVIEW_SERVER_SCRIPT,
+    browser_preview_script,
+    preview_ready_seconds,
+)
+
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "sdk/python/src"))
 from assistant_sandbox import Host, Options
@@ -25,8 +32,6 @@ from assistant_sandbox import Host, Options
 viewer_spec = importlib.util.spec_from_file_location("viewer_check", Path(__file__).with_name("host-check.py"))
 viewer_check = importlib.util.module_from_spec(viewer_spec)
 viewer_spec.loader.exec_module(viewer_check)
-
-BROWSER_TIMEOUT_SECONDS = 150
 
 
 class Process:
@@ -110,65 +115,8 @@ def read_run(guest, script, shell=None, timeout_ms=None):
 def check_browser(guest, shell):
     # Firefox preview is a functional check. Its cold-start time is recorded separately
     # from the VM and desktop latency budgets on shared runners.
-    result = read_run(guest, f"python3 - {BROWSER_TIMEOUT_SECONDS} <<'PY'\n" + r'''
-import json
-from pathlib import Path
-import subprocess
-import sys
-import time
-
-timeout = int(sys.argv[1])
-title_pattern = 'Sandbox Platform Preview'
-profile = Path('/tmp/browser-check-profile')
-profile.mkdir(exist_ok=True)
-# Keep first-run UI and speculative processes out of the single-page test.
-(profile / 'user.js').write_text("""
-user_pref("browser.shell.checkDefaultBrowser", false);
-user_pref("browser.aboutwelcome.enabled", false);
-user_pref("browser.newtab.preload", false);
-user_pref("dom.ipc.processPrelaunch.enabled", false);
-""")
-log_path = Path('/tmp/firefox-check.log')
-with log_path.open('wb') as log:
-    started = time.monotonic()
-    browser = subprocess.Popen([
-        'firefox-esr', '--no-remote', '--profile', str(profile), 'http://127.0.0.1:8080/?browser=firefox',
-    ], stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
-
-deadline = started + timeout
-while (remaining := deadline - time.monotonic()) > 0 and browser.poll() is None:
-    try:
-        window = subprocess.run([
-            'xdotool', 'search', '--sync', '--onlyvisible', '--limit', '1', '--name', title_pattern,
-            'getwindowname',
-        ], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=min(remaining, 5))
-    except subprocess.TimeoutExpired:
-        continue
-    elapsed = time.monotonic() - started
-    if window.returncode == 0 and title_pattern in window.stdout and elapsed < timeout:
-        print(json.dumps({'title': window.stdout.strip(), 'seconds': elapsed}))
-        break
-    time.sleep(min(0.1, max(0, deadline - time.monotonic())))
-else:
-    status = browser.poll()
-    print(f'Firefox did not show the preview within {timeout}s (process exit: {status}).', file=sys.stderr)
-    for path in (log_path, Path('/tmp/http-check.log')):
-        with path.open('rb') as log:
-            log.seek(max(0, path.stat().st_size - 4096))
-            print(f'{path.name}:\n{log.read().decode(errors="replace")}', file=sys.stderr)
-    try:
-        processes = subprocess.run([
-            'ps', '-o', 'pid,stat,time,etime,args', '-p', str(browser.pid), '--ppid', str(browser.pid),
-        ], capture_output=True, text=True, timeout=2)
-        print(processes.stdout, file=sys.stderr)
-    except subprocess.TimeoutExpired:
-        pass
-    sys.exit(1)
-PY
-''', shell, timeout_ms=(BROWSER_TIMEOUT_SECONDS + 5) * 1000)
-    ready = json.loads(result)
-    assert "Sandbox Platform Preview" in ready["title"] and ready["seconds"] < BROWSER_TIMEOUT_SECONDS, ready
-    return ready["seconds"]
+    result = read_run(guest, browser_preview_script(), shell, timeout_ms=BROWSER_COMMAND_TIMEOUT_MS)
+    return preview_ready_seconds(result)
 
 
 def check(binary, engine, browser, online):
@@ -214,9 +162,7 @@ df -T "$PWD"
                 viewer_check.check_viewer(viewer)
                 assert read_run(guest, "xdotool getmouselocation --shell", shell).startswith(b"X=900\nY=650\n")
 
-                read_run(guest, """printf '<title>Sandbox Platform Preview</title><p>preview-ready</p>' > /tmp/index.html
-python3 -m http.server --bind 127.0.0.1 --directory /tmp 8080 >/tmp/http-check.log 2>&1 &
-""", shell)
+                read_run(guest, PREVIEW_SERVER_SCRIPT, shell)
                 deadline = monotonic() + 20
                 while True:
                     try:

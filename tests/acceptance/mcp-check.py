@@ -12,6 +12,13 @@ import subprocess
 import sys
 import tempfile
 
+from browser_preview import (
+    BROWSER_COMMAND_TIMEOUT_MS,
+    PREVIEW_SERVER_SCRIPT,
+    browser_preview_script,
+    preview_ready_seconds,
+)
+
 
 def check(binary: Path, engine: str, desktop: bool) -> None:
     command = [str(binary), "mcp", "--engine", engine, "--memory", "1g" if desktop else "768m"]
@@ -22,7 +29,7 @@ def check(binary: Path, engine: str, desktop: bool) -> None:
     ) as session:
         request_id = 0
 
-        def send(method, params, response=True):
+        def send(method, params, response=True, timeout=65):
             nonlocal request_id
             message = {"jsonrpc": "2.0", "method": method, "params": params}
             if response:
@@ -31,7 +38,7 @@ def check(binary: Path, engine: str, desktop: bool) -> None:
             session.stdin.write((json.dumps(message) + "\n").encode())
             session.stdin.flush()
             if response:
-                assert select.select([session.stdout], [], [], 65)[0], method
+                assert select.select([session.stdout], [], [], timeout)[0], method
                 line = session.stdout.readline()
                 assert line, f"MCP server closed before responding to {method}"
                 reply = json.loads(line)
@@ -39,7 +46,8 @@ def check(binary: Path, engine: str, desktop: bool) -> None:
                 return reply["result"]
 
         def call(name, **arguments):
-            result = send("tools/call", {"name": name, "arguments": arguments})
+            timeout = max(65, arguments.get("timeout_ms", 0) / 1000 + 5)
+            result = send("tools/call", {"name": name, "arguments": arguments}, timeout=timeout)
             assert not result.get("isError"), result
             return result
 
@@ -91,16 +99,11 @@ def check(binary: Path, engine: str, desktop: bool) -> None:
                     "for i in $(seq 1 20); do grep -qx 'saved by the desktop' note.txt && break; sleep .1; done; cat note.txt"
                 )
                 assert saved["stdout"].strip() == "saved by the desktop", saved
-                browser = shell(
-                    "printf '<title>Sandbox Desktop Preview</title><h1>Preview</h1>' > index.html; "
-                    "python3 -m http.server --bind 127.0.0.1 8080 >/tmp/preview-http.log 2>&1 & "
-                    "firefox-esr --no-remote http://127.0.0.1:8080 >/tmp/preview-browser.log 2>&1 & "
-                    "until title=$(xdotool search --onlyvisible --limit 1 --name 'Sandbox Desktop Preview' "
-                    "getwindowname 2>/dev/null) && [ -n \"$title\" ]; do sleep .2; done; "
-                    "printf '%s\\n' \"$title\"",
-                    timeout_ms=50000,
-                )
-                assert browser.get("exit_code") == 0 and "Sandbox Desktop Preview" in browser["stdout"], browser
+                preview_server = shell(PREVIEW_SERVER_SCRIPT)
+                assert preview_server["exit_code"] == 0, preview_server
+                browser = shell(browser_preview_script(), timeout_ms=BROWSER_COMMAND_TIMEOUT_MS)
+                assert browser["exit_code"] == 0, browser
+                print(f'Firefox preview ready in {preview_ready_seconds(browser["stdout"]):.2f}s', flush=True)
             session.stdin.close()
             assert session.wait(timeout=15) == 0
         except BaseException:

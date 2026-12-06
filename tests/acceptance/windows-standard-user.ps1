@@ -20,7 +20,7 @@ try {
     $bundle = Join-Path (Split-Path -Parent (Resolve-Path -LiteralPath $Binary).Path) 'assistant-sandbox-core-windows-amd64.bundle'
     if (Test-Path -LiteralPath $bundle -PathType Leaf) { Copy-Item -LiteralPath $bundle -Destination $stage }
     Copy-Item "$workspace\sdk\python\src\assistant_sandbox" "$stage\sdk\python\src" -Recurse
-    Copy-Item "$PSScriptRoot\platform-check.py", "$PSScriptRoot\host-check.py" "$stage\tests\acceptance"
+    Copy-Item "$PSScriptRoot\platform-check.py", "$PSScriptRoot\host-check.py", "$PSScriptRoot\browser_preview.py" "$stage\tests\acceptance"
     $sid = "*" + $user.SID.Value
     & icacls $stage /grant "${sid}:(OI)(CI)RX" | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "Could not grant access to the acceptance fixtures" }
