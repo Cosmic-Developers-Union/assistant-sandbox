@@ -93,6 +93,28 @@ Rust 核心持有 `Sandbox`、`ShellSession` 和 `Execution`，并负责客体�
 
 发行版选择与宿主执行后端属于两项能力。其他 rootfs 的接入以同架构 Linux + glibc 的启动契约为基础。参见 [平台和文件布局](docs/adr/linux-guest-platform.md) 与 [Debian 镜像构建](docs/runtime/amd64-rootfs.md)。
 
+## Lean 形式化验证
+
+在仓库根目录运行 `lake build` 即可检查证明。Elan 会读取 `lean-toolchain` 锁定的 Lean 版本。Lean 包只依赖标准库，验证时无需构建或启动客体。
+
+验证方可在自己的 `lakefile.lean` 中添加 `require assistantSandbox from "../assistant-sandbox"`，并使用本仓库的 `lean-toolchain`。只需导入公开根模块即可访问规格与定理。
+
+```lean
+import AssistantSandbox
+
+open AssistantSandbox
+
+example {state : Execution.State} (h : Execution.Reachable state) :
+    state.pendingCommands ≤ Execution.maxRunning :=
+  Execution.reachable_command_limit h
+
+#guard !({ sharedWorkspace := true, mountTargets := ["/work"] } : Launch.Config).accepted
+
+#print axioms Execution.reachable_command_limit
+```
+
+[`Launch`](AssistantSandbox/Launch.lean) 对应 Rust `prepare` 的纯参数检查，覆盖内存范围、只读工作区要求、挂载目标规范化、重复与保留路径检查。[`Execution`](AssistantSandbox/Execution.lean) 对应 Rust 主机端的执行参数检查和待处理命令计数，证明从初始状态可达的状态都满足并发上限。证明范围限于这些 Lean 模型。Rust 实现与模型的一致性、实际文件系统操作及客体隔离仍需单独验证。 [启动实现](rust/core/src/lib.rs) · [会话实现](rust/core/src/session.rs) · [协议常量](rust/protocol/src/lib.rs)
+
 ## 许可
 
 Assistant Sandbox 的自有代码采用双重许可。

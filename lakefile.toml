@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+
+name = "assistantSandbox"
+defaultTargets = ["AssistantSandbox"]
+
+[[lean_lib]]
+name = "AssistantSandbox"
