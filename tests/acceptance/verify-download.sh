@@ -18,6 +18,7 @@ for asset in \
   assistant-sandbox-go-linux-amd64.tar.gz \
   assistant_sandbox-*.whl \
   assistant-sandbox-*.tgz \
+  install.sh \
   install-windows.ps1 \
   LICENSE \
   SBOM.txt \
@@ -42,6 +43,16 @@ chmod a+x assistant-sandbox-linux-amd64
 actual=$(PATH=/nonexistent ./assistant-sandbox-linux-amd64 --version)
 test "$actual" = "assistant-sandbox $version"
 PATH=/nonexistent ./assistant-sandbox-linux-amd64 doctor --memory 768m --dir "$PWD"
+install_stage=$(mktemp -d)
+trap 'rm -rf "$install_stage"' EXIT
+ASSISTANT_SANDBOX_INSTALL_DIR="$install_stage/bin" ASSISTANT_SANDBOX_NO_MODIFY_PATH=1 \
+  sh ./install.sh --asset-dir "$PWD"
+installed="$install_stage/bin/assistant-sandbox"
+cp "$installed" "$installed.previous"
+printf 'previous fixture' >> "$installed.previous"
+mv -f "$installed.previous" "$installed"
+"$installed" self update --asset-dir "$PWD"
+cmp "$installed" assistant-sandbox-linux-amd64
 actual=$(PATH=/nonexistent ./assistant-sandbox-linux-amd64 exec 'printf sdk-ok')
 test "$actual" = sdk-ok
 actual=$(ASSISTANT_SANDBOX_BUNDLE="$PWD/assistant-sandbox-core-linux-amd64.bundle" \

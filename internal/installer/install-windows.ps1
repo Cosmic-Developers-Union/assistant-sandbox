@@ -25,7 +25,9 @@ if ($Version) {
     $tag = [Uri]::EscapeDataString($Version)
     $releaseUrl = "https://github.com/$repository/releases/download/$tag"
 }
-$installDir = Join-Path $env:LOCALAPPDATA 'Programs\AssistantSandbox'
+$installDir = $env:ASSISTANT_SANDBOX_INSTALL_DIR
+if (-not $installDir) { $installDir = Join-Path $env:LOCALAPPDATA 'Programs\AssistantSandbox' }
+$installDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($installDir)
 $destination = Join-Path $installDir 'assistant-sandbox.exe'
 New-Item -ItemType Directory -Path $installDir -Force | Out-Null
 $stage = Join-Path $installDir ([guid]::NewGuid().ToString('N'))
@@ -68,14 +70,17 @@ try {
         }
     }
 
-    $pathSeparator = [IO.Path]::PathSeparator
-    $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-    if ($installDir -notin ($userPath -split $pathSeparator)) {
-        $newPath = (($userPath, $installDir | Where-Object { $_ }) -join $pathSeparator)
-        [Environment]::SetEnvironmentVariable('Path', $newPath, 'User')
-    }
-    if ($installDir -notin ($env:PATH -split $pathSeparator)) {
-        $env:PATH = "$installDir$pathSeparator$env:PATH"
+    Set-Content -LiteralPath (Join-Path $installDir '.assistant-sandbox-install') -Encoding Ascii -Value 'assistant-sandbox standalone v1'
+    if ($env:ASSISTANT_SANDBOX_NO_MODIFY_PATH -ne '1') {
+        $pathSeparator = [IO.Path]::PathSeparator
+        $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+        if ($installDir -notin ($userPath -split $pathSeparator)) {
+            $newPath = (($userPath, $installDir | Where-Object { $_ }) -join $pathSeparator)
+            [Environment]::SetEnvironmentVariable('Path', $newPath, 'User')
+        }
+        if ($installDir -notin ($env:PATH -split $pathSeparator)) {
+            $env:PATH = "$installDir$pathSeparator$env:PATH"
+        }
     }
 
     & $destination --version

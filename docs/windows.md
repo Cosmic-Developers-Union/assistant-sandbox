@@ -4,10 +4,10 @@ Assistant Sandbox Windows x64 版自带 QEMU TCG、Linux 内核和 Debian 13 镜
 
 ## 安装到当前用户
 
-从 GitHub Releases 下载 `install-windows.ps1`。在下载目录打开 PowerShell 后执行以下命令。脚本下载 `assistant-sandbox-windows-amd64.exe` 和 `SHA256SUMS`，校验文件后安装到 `$env:LOCALAPPDATA\Programs\AssistantSandbox\assistant-sandbox.exe`，并将目录添加到当前用户的 PATH。[下载 PowerShell 安装脚本](https://github.com/Cosmic-Developers-Union/assistant-sandbox/releases/latest/download/install-windows.ps1) · [查看发行版](https://github.com/Cosmic-Developers-Union/assistant-sandbox/releases/latest)
+在 PowerShell 中执行以下命令。脚本校验下载后安装到 `$env:LOCALAPPDATA\Programs\AssistantSandbox\assistant-sandbox.exe`，并将目录添加到当前用户的 PATH。[下载 PowerShell 安装脚本](https://github.com/Cosmic-Developers-Union/assistant-sandbox/releases/latest/download/install-windows.ps1) · [完整安装指南](installation.md)
 
 ```powershell
-.\install-windows.ps1
+& ([scriptblock]::Create((irm 'https://github.com/Cosmic-Developers-Union/assistant-sandbox/releases/latest/download/install-windows.ps1')))
 assistant-sandbox --version
 assistant-sandbox doctor
 ```
@@ -38,7 +38,7 @@ assistant-sandbox --dir "$($PWD.Path)" --disk "$systemDisk"
 ## 更新或升级 Windows CLI
 
 1. 在 Bash 中执行 `exit`，关闭正在运行的沙箱和桌面会话。
-2. 重新运行 `.\install-windows.ps1`。脚本获取最新正式版，校验成功后替换原可执行文件，已安装相同文件时跳过下载。
+2. 运行 `assistant-sandbox self update`，并等待安装器报告结果。旧版本也可以重新运行安装脚本。
 3. 运行 `assistant-sandbox --version` 和 `assistant-sandbox doctor`，然后用原来的 `--dir` 和 `--disk` 路径启动项目。
 
 使用 `-Version` 可以固定到已发布标签。离线安装时，把该发行版的 EXE 和 `SHA256SUMS` 放在同一个目录，并通过 `-AssetDirectory` 指向它。

@@ -5,7 +5,7 @@ param([Parameter(Mandatory = $true)][string]$Binary)
 $ErrorActionPreference = 'Stop'
 $assetName = 'assistant-sandbox-windows-amd64.exe'
 $binaryHash = (Get-FileHash -LiteralPath $Binary -Algorithm SHA256).Hash
-$installer = Join-Path $PSScriptRoot '../../tools/install-windows.ps1'
+$installer = Join-Path $PSScriptRoot '../../internal/installer/install-windows.ps1'
 $originalLocalAppData = $env:LOCALAPPDATA
 $originalProcessPath = $env:PATH
 $originalUserPath = [Environment]::GetEnvironmentVariable('Path', 'User')
@@ -30,6 +30,27 @@ try {
     & $installer -AssetDirectory $assetDir
     if ((Get-FileHash -LiteralPath $installed).Hash -ne $binaryHash) { throw 'Upgrade did not replace the old executable.' }
     if ((& $installed --version) -ne $expectedVersion) { throw 'Unexpected version after upgrade.' }
+
+    if ($env:OS -eq 'Windows_NT' -and [IO.Path]::PathSeparator -eq ';') {
+        $modified = "$installed.modified"
+        Copy-Item -LiteralPath $installed -Destination $modified
+        [IO.File]::AppendAllText($modified, 'previous fixture')
+        Move-Item -LiteralPath $installed -Destination "$installed.before-self-update"
+        Move-Item -LiteralPath $modified -Destination $installed
+        $marker = Join-Path (Split-Path -Parent $installed) '.assistant-sandbox-install'
+        $previousWrite = [DateTime]::UtcNow.AddDays(-1)
+        [IO.File]::SetLastWriteTimeUtc($marker, $previousWrite)
+        & $installed self update --asset-dir $assetDir
+        if ($LASTEXITCODE -ne 0) { throw 'The executable failed to start self update.' }
+        $deadline = [DateTime]::UtcNow.AddMinutes(1)
+        do {
+            Start-Sleep -Milliseconds 500
+            $updated = [IO.File]::GetLastWriteTimeUtc($marker) -gt $previousWrite.AddMinutes(1)
+        } until ($updated -or [DateTime]::UtcNow -gt $deadline)
+        if (-not $updated -or (Get-FileHash -LiteralPath $installed).Hash -ne $binaryHash) {
+            throw 'Native self update did not replace the executable.'
+        }
+    }
 
     $badAssets = Join-Path $fixture 'invalid-assets'
     New-Item -ItemType Directory -Path $badAssets | Out-Null

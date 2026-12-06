@@ -11,14 +11,14 @@ Assistant Sandbox 在 Windows x64 和 Linux x86-64 上启动独立的 Debian 13 
 | Windows x64（amd64） | `assistant-sandbox-windows-amd64.exe` | 内嵌 QEMU TCG |
 | Linux x86-64（amd64） | `assistant-sandbox-linux-amd64` | 内嵌 UML |
 
-[下载最新发行版](https://github.com/Cosmic-Developers-Union/assistant-sandbox/releases/latest) · [完整平台矩阵](docs/release/platform-matrix.md)
+[完整安装指南](docs/installation.md) · [下载便携版](https://github.com/Cosmic-Developers-Union/assistant-sandbox/releases/latest) · [平台矩阵](docs/release/platform-matrix.md)
 
 ### Windows x64 安装、使用和升级
 
-从发行版下载 `install-windows.ps1`，在 PowerShell 中运行它。脚本校验 `SHA256SUMS`，安装到当前用户目录，并将 `assistant-sandbox` 加入用户 PATH。退出正在运行的沙箱后，重新运行同一脚本即可升级。
+在 PowerShell 中运行以下命令。安装器校验 SHA-256，并将 `assistant-sandbox` 加入当前用户的 PATH。
 
 ```powershell
-.\install-windows.ps1
+& ([scriptblock]::Create((irm 'https://github.com/Cosmic-Developers-Union/assistant-sandbox/releases/latest/download/install-windows.ps1')))
 assistant-sandbox --version
 assistant-sandbox doctor
 assistant-sandbox --dir "$($PWD.Path)" -c 'pwd; python3 --version; node --version'
@@ -28,16 +28,16 @@ assistant-sandbox --dir "$($PWD.Path)" -c 'pwd; python3 --version; node --versio
 
 ### Linux x86-64 安装、使用和升级
 
-下载 `assistant-sandbox-linux-amd64`。以下命令在当前用户目录安装或替换可执行文件。升级时先退出正在运行的沙箱，再执行相同的安装命令。
+安装到 `~/.local/bin`。如果安装器更新了 shell 配置，打开新终端即可直接运行 `assistant-sandbox`。
 
 ```sh
-install -Dm755 assistant-sandbox-linux-amd64 "$HOME/.local/bin/assistant-sandbox"
+curl -fsSL https://github.com/Cosmic-Developers-Union/assistant-sandbox/releases/latest/download/install.sh | sh
 "$HOME/.local/bin/assistant-sandbox" --version
 "$HOME/.local/bin/assistant-sandbox" doctor
 "$HOME/.local/bin/assistant-sandbox" --dir "$PWD" -c 'pwd; cat /etc/os-release'
 ```
 
-如需直接输入 `assistant-sandbox`，将 `$HOME/.local/bin` 加入 PATH。也可以执行 `chmod +x assistant-sandbox-linux-amd64` 后从下载目录运行。
+通过独立安装器安装后，用 `assistant-sandbox self update` 升级。也可以固定版本、自定义安装目录、使用离线安装或下载便携版。[升级、版本固定和卸载](docs/installation.md)
 
 ## 用 Bash 运行命令和开发工具
 
