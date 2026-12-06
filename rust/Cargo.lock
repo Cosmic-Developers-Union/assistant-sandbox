@@ -81,7 +81,7 @@ dependencies = [
 
 [[package]]
 name = "assistant-sandbox-core"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "assistant-sandbox-protocol",
  "base64 0.22.1",
@@ -105,7 +105,7 @@ dependencies = [
 
 [[package]]
 name = "assistant-sandbox-go"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "assistant-sandbox-core",
  "serde_json",
@@ -113,7 +113,7 @@ dependencies = [
 
 [[package]]
 name = "assistant-sandbox-guest-agent"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "assistant-sandbox-protocol",
  "base64 0.22.1",
@@ -125,7 +125,7 @@ dependencies = [
 
 [[package]]
 name = "assistant-sandbox-node"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "assistant-sandbox-core",
  "napi",
@@ -137,7 +137,7 @@ dependencies = [
 
 [[package]]
 name = "assistant-sandbox-protocol"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "schemars",
  "serde",
@@ -146,7 +146,7 @@ dependencies = [
 
 [[package]]
 name = "assistant-sandbox-python"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "assistant-sandbox-core",
  "pyo3",

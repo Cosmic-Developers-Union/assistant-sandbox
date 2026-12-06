@@ -10,7 +10,7 @@ Assistant Sandbox Windows x64 版自带 QEMU TCG、Linux 内核和 Debian 13 镜
 & { Write-Host 'Downloading Assistant Sandbox installer...'; $response = Invoke-WebRequest -UseBasicParsing -ErrorAction Stop 'https://raw.githubusercontent.com/Cosmic-Developers-Union/assistant-sandbox/main/internal/installer/install-windows.ps1'; & ([scriptblock]::Create($response.Content)) }
 ```
 
-看到 `Installed at` 后，检查安装版本和 Bash。
+下载安装包时，PowerShell 会显示已下载大小和速度，服务器提供文件大小时也会显示百分比。安装日志每隔约五秒记录一次进度。看到 `Installed at` 后，检查安装版本和 Bash。
 
 ```powershell
 assistant-sandbox --version

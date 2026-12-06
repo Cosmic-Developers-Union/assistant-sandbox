@@ -11,7 +11,6 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$ProgressPreference = 'SilentlyContinue'
 $logFile = Join-Path ([IO.Path]::GetTempPath()) 'assistant-sandbox-install.log'
 $stage = $null
 
@@ -19,6 +18,80 @@ function Write-InstallLog($Message) {
     $line = '{0:yyyy-MM-dd HH:mm:ss} [assistant-sandbox] {1}' -f (Get-Date), $Message
     Write-Host $line
     Add-Content -LiteralPath $logFile -Value $line -Encoding UTF8 -ErrorAction SilentlyContinue
+}
+
+function Save-ReleaseDownload($Source, $Destination, $Name) {
+    Add-Type -AssemblyName System.Net.Http
+    $ProgressPreference = 'Continue'
+    $client = [Net.Http.HttpClient]::new()
+    $client.Timeout = [Threading.Timeout]::InfiniteTimeSpan
+    $deadline = [Threading.CancellationTokenSource]::new([TimeSpan]::FromMinutes(15))
+    $response = $inputStream = $outputStream = $null
+    $activity = "Downloading $Name"
+    $clock = [Diagnostics.Stopwatch]::StartNew()
+    try {
+        Write-Progress -Activity $activity -Status 'Connecting to GitHub...'
+        $request = $client.GetAsync($Source, [Net.Http.HttpCompletionOption]::ResponseHeadersRead, $deadline.Token)
+        while (-not $request.Wait(5000, $deadline.Token)) {
+            Write-InstallLog "$activity - waiting for GitHub to respond ($([int]$clock.Elapsed.TotalSeconds)s)"
+        }
+        $response = $request.GetAwaiter().GetResult()
+        $null = $response.EnsureSuccessStatusCode()
+        $total = $response.Content.Headers.ContentLength
+        $inputStream = $response.Content.ReadAsStreamAsync().GetAwaiter().GetResult()
+        $outputStream = [IO.File]::Open($Destination, [IO.FileMode]::CreateNew)
+        $buffer = [byte[]]::new(256KB)
+        $clock.Restart()
+        $received = $lastBytes = 0L
+        $lastUpdate = $lastLog = 0.0
+        $count = -1
+        while ($count -ne 0) {
+            $read = $inputStream.ReadAsync($buffer, 0, $buffer.Length, $deadline.Token)
+            do {
+                $finished = $read.Wait(1000, $deadline.Token)
+                if ($finished) {
+                    $count = $read.GetAwaiter().GetResult()
+                    if ($count -gt 0) {
+                        $outputStream.Write($buffer, 0, $count)
+                        $received += $count
+                    }
+                }
+                $now = $clock.Elapsed.TotalSeconds
+                if ($now - $lastUpdate -ge 1) {
+                    $rate = ($received - $lastBytes) / ($now - $lastUpdate) / 1MB
+                    $percent = -1
+                    $size = '{0:N1} MiB' -f ($received / 1MB)
+                    if ($total -gt 0) {
+                        $percent = [int][Math]::Floor([Math]::Min(100.0, 100.0 * $received / $total))
+                        $size = '{0} / {1:N1} MiB ({2}%)' -f $size, ($total / 1MB), $percent
+                    }
+                    $status = '{0} at {1:N2} MiB/s' -f $size, $rate
+                    if ($received -eq $lastBytes) { $status += ' (waiting for data)' }
+                    Write-Progress -Activity $activity -Status $status -PercentComplete $percent
+                    if ($now - $lastLog -ge 5) {
+                        Write-InstallLog "$activity - $status"
+                        $lastLog = $now
+                    }
+                    $lastUpdate = $now
+                    $lastBytes = $received
+                }
+            } until ($finished)
+        }
+        if ($null -ne $total -and $received -ne $total) {
+            throw "Incomplete download of $Name ($received of $total bytes)"
+        }
+        Write-InstallLog ('Downloaded {0} ({1:N1} MiB in {2:N1}s)' -f $Name, ($received / 1MB), $clock.Elapsed.TotalSeconds)
+    } catch {
+        if ($deadline.IsCancellationRequested) { throw "Download of $Name timed out after 15 minutes. Retry the installer." }
+        throw "Download of $Name failed: $($_.Exception.GetBaseException().Message)"
+    } finally {
+        Write-Progress -Activity $activity -Completed
+        if ($outputStream) { $outputStream.Dispose() }
+        if ($inputStream) { $inputStream.Dispose() }
+        if ($response) { $response.Dispose() }
+        $client.Dispose()
+        $deadline.Dispose()
+    }
 }
 
 function Receive-ReleaseAsset($Name, $Destination) {
@@ -29,7 +102,7 @@ function Receive-ReleaseAsset($Name, $Destination) {
     } else {
         $source = "$releaseUrl/$Name"
         Write-InstallLog "Downloading $source"
-        Invoke-WebRequest -UseBasicParsing -Uri $source -OutFile $Destination -TimeoutSec 900
+        Save-ReleaseDownload $source $Destination $Name
     }
 }
 
