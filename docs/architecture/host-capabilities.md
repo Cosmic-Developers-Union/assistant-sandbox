@@ -23,6 +23,8 @@
 | 原生 PTY 与模型会话 | `instance/native_pty_linux_amd64.go`、`instance/native_model_linux_amd64.go` | 父进程只创建显式 PTY 与私有根内临时脚本；`os.Root` 限制共享文件系统，`crypto/rand` 仅生成不可见输出 marker，客体 Bash 在隔离 namespace 内执行 |
 | Nano CLI 终端 | `cmd/assistant-nano/main.go` | 把调用者的 stdin、stdout 和 stderr 传给 Nano，不访问宿主工作区 |
 | CLI 终端 | `cmd/assistant-sandbox/main.go`、`pty.go`、`signals_*.go` | 将宿主 stdin/stdout 传给 Go SDK，并在交互会话期间切换宿主终端到 raw 模式 |
+| CLI 安装诊断 | `cmd/assistant-sandbox/doctor.go` | 检查显式选择的镜像、临时目录和只读工作区。Linux 的 QEMU 探测只查找可执行文件，客体由 SDK 启动 |
+| CLI 自升级 | `cmd/assistant-sandbox/self.go`、`internal/installer` | 仅通过显式 `self update` 调用固定系统解释器运行内嵌安装器。安装器按发行版 SHA-256 校验后替换独立安装的 CLI |
 | 桌面预览 | `cmd/assistant-sandbox/desktop.go`、`internal/vncbridge` | 宿主在随机回环端口提供桌面界面。带随机令牌的 WebSocket 转发 RFB 数据。调用者显式传入 `--open` 时，CLI 将通过校验的 HTTP(S) 地址作为独立参数交给系统浏览器 |
 | Host API | `cmd/assistant-sandbox/serve.go`、`internal/host` | 回环 HTTP 入口要求 bearer token。宿主管理 sandbox、会话和命令结果 |
 | Host API 连接 | `cmd/assistant-sandbox/connect.go`、`sdk/go/host.go` | CLI 从显式环境变量读取令牌。客户端只连接本机回环 Host，SDK 以沙箱 ID 定位资源 |

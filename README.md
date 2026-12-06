@@ -18,9 +18,13 @@ Assistant Sandbox 在 Windows x64 和 Linux x86-64 上启动独立的 Debian 13 
 在 PowerShell 中运行以下命令。安装器校验 SHA-256，并将 `assistant-sandbox` 加入当前用户的 PATH。
 
 ```powershell
-& ([scriptblock]::Create((irm 'https://github.com/Cosmic-Developers-Union/assistant-sandbox/releases/latest/download/install-windows.ps1')))
+& { Write-Host 'Downloading Assistant Sandbox installer...'; $response = Invoke-WebRequest -UseBasicParsing -ErrorAction Stop 'https://raw.githubusercontent.com/Cosmic-Developers-Union/assistant-sandbox/main/internal/installer/install-windows.ps1'; & ([scriptblock]::Create($response.Content)) }
+```
+
+看到 `Installed at` 后再运行以下命令。安装日志同时写入 `$env:TEMP\assistant-sandbox-install.log`。
+
+```powershell
 assistant-sandbox --version
-assistant-sandbox doctor
 assistant-sandbox --dir "$($PWD.Path)" -c 'pwd; python3 --version; node --version'
 ```
 
@@ -31,7 +35,7 @@ assistant-sandbox --dir "$($PWD.Path)" -c 'pwd; python3 --version; node --versio
 安装到 `~/.local/bin`。如果安装器更新了 shell 配置，打开新终端即可直接运行 `assistant-sandbox`。
 
 ```sh
-curl -fsSL https://github.com/Cosmic-Developers-Union/assistant-sandbox/releases/latest/download/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/Cosmic-Developers-Union/assistant-sandbox/main/internal/installer/install.sh | sh
 "$HOME/.local/bin/assistant-sandbox" --version
 "$HOME/.local/bin/assistant-sandbox" doctor
 "$HOME/.local/bin/assistant-sandbox" --dir "$PWD" -c 'pwd; cat /etc/os-release'

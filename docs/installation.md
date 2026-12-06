@@ -16,22 +16,27 @@ Assistant Sandbox CLI 提供 Windows x64 和 Linux x86-64 的独立安装器，�
 打开 PowerShell 并执行以下命令。
 
 ```powershell
-& ([scriptblock]::Create((irm 'https://github.com/Cosmic-Developers-Union/assistant-sandbox/releases/latest/download/install-windows.ps1')))
-assistant-sandbox --version
-assistant-sandbox doctor
+& { Write-Host 'Downloading Assistant Sandbox installer...'; $response = Invoke-WebRequest -UseBasicParsing -ErrorAction Stop 'https://raw.githubusercontent.com/Cosmic-Developers-Union/assistant-sandbox/main/internal/installer/install-windows.ps1'; & ([scriptblock]::Create($response.Content)) }
 ```
 
-默认安装到 `%LOCALAPPDATA%\Programs\AssistantSandbox\assistant-sandbox.exe`，并加入用户 PATH。需要先审阅脚本时，可以下载脚本再运行。[PowerShell 安装脚本](https://github.com/Cosmic-Developers-Union/assistant-sandbox/releases/latest/download/install-windows.ps1) · [Windows 使用指南](windows.md)
+看到 `Installed at` 后再运行以下命令。
+
+```powershell
+assistant-sandbox --version
+assistant-sandbox -c 'echo sandbox-ok'
+```
+
+默认安装到 `%LOCALAPPDATA%\Programs\AssistantSandbox\assistant-sandbox.exe`，并加入用户 PATH。日志保存在 `%TEMP%\assistant-sandbox-install.log`。[PowerShell 安装脚本](https://raw.githubusercontent.com/Cosmic-Developers-Union/assistant-sandbox/main/internal/installer/install-windows.ps1) · [Windows 使用指南](windows.md)
 
 ### Linux x86-64 安装
 
 ```sh
-curl -fsSL https://github.com/Cosmic-Developers-Union/assistant-sandbox/releases/latest/download/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/Cosmic-Developers-Union/assistant-sandbox/main/internal/installer/install.sh | sh
 "$HOME/.local/bin/assistant-sandbox" --version
 "$HOME/.local/bin/assistant-sandbox" doctor
 ```
 
-没有 `curl` 时，可以用 `wget -qO-` 下载相同的脚本。安装器在需要时为默认的 `~/.local/bin` 更新 shell 配置。打开新终端即可使用 PATH 中的命令。[Shell 安装脚本](https://github.com/Cosmic-Developers-Union/assistant-sandbox/releases/latest/download/install.sh)
+没有 `curl` 时，可以用 `wget -qO-` 下载相同的脚本。安装器在需要时为默认的 `~/.local/bin` 更新 shell 配置。打开新终端即可使用 PATH 中的命令。[Shell 安装脚本](https://raw.githubusercontent.com/Cosmic-Developers-Union/assistant-sandbox/main/internal/installer/install.sh)
 
 ### GitHub Releases 便携版
 
@@ -47,17 +52,18 @@ assistant-sandbox self update
 
 Windows 会在当前 CLI 进程退出后完成替换。看到安装器结果后可用 `assistant-sandbox --version` 检查版本。旧版本可重新运行独立安装器完成升级。
 
-通过 `--version` 选择已发布的标签。以下命令以 `v0.3.7` 为例。
+通过 `--version` 选择已发布的标签。以下命令以 `v0.3.8` 为例。
 
 ```sh
-curl -fsSL https://github.com/Cosmic-Developers-Union/assistant-sandbox/releases/latest/download/install.sh |
-  sh -s -- --version v0.3.7
-assistant-sandbox self update --version v0.3.7
+curl -fsSL https://raw.githubusercontent.com/Cosmic-Developers-Union/assistant-sandbox/main/internal/installer/install.sh |
+  sh -s -- --version v0.3.8
+assistant-sandbox self update --version v0.3.8
 ```
 
 ```powershell
-$installer = [scriptblock]::Create((irm 'https://github.com/Cosmic-Developers-Union/assistant-sandbox/releases/latest/download/install-windows.ps1'))
-& $installer -Version v0.3.7
+$url = 'https://raw.githubusercontent.com/Cosmic-Developers-Union/assistant-sandbox/main/internal/installer/install-windows.ps1'
+$installer = [scriptblock]::Create((Invoke-WebRequest -UseBasicParsing -ErrorAction Stop $url).Content)
+& $installer -Version v0.3.8
 ```
 
 如需离线运转，从同一发行版下载对应平台的二进制文件和 `SHA256SUMS`。Linux 执行 `sh ./install.sh --asset-dir ./release-assets`，Windows 执行 `.\install-windows.ps1 -AssetDirectory .\release-assets`。独立安装后的 CLI 也接受 `self update --asset-dir`。

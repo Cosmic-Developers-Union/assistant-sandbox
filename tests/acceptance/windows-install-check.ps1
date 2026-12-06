@@ -21,7 +21,7 @@ try {
     $env:LOCALAPPDATA = $fixture
     $installed = Join-Path $fixture 'Programs\AssistantSandbox\assistant-sandbox.exe'
 
-    & $installer -AssetDirectory $assetDir
+    & ([scriptblock]::Create((Get-Content -Raw -LiteralPath $installer))) -AssetDirectory $assetDir
     if ((Get-Command assistant-sandbox.exe).Source -ne $installed) { throw 'Installed executable was not found on PATH.' }
     if ((& $installed --version) -ne $expectedVersion) { throw 'Unexpected installed version.' }
 

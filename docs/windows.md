@@ -4,12 +4,17 @@ Assistant Sandbox Windows x64 版自带 QEMU TCG、Linux 内核和 Debian 13 镜
 
 ## 安装到当前用户
 
-在 PowerShell 中执行以下命令。脚本校验下载后安装到 `$env:LOCALAPPDATA\Programs\AssistantSandbox\assistant-sandbox.exe`，并将目录添加到当前用户的 PATH。[下载 PowerShell 安装脚本](https://github.com/Cosmic-Developers-Union/assistant-sandbox/releases/latest/download/install-windows.ps1) · [完整安装指南](installation.md)
+在 PowerShell 中执行以下命令。脚本校验下载后安装到 `$env:LOCALAPPDATA\Programs\AssistantSandbox\assistant-sandbox.exe`，并将目录添加到当前用户的 PATH。[下载 PowerShell 安装脚本](https://raw.githubusercontent.com/Cosmic-Developers-Union/assistant-sandbox/main/internal/installer/install-windows.ps1) · [完整安装指南](installation.md)
 
 ```powershell
-& ([scriptblock]::Create((irm 'https://github.com/Cosmic-Developers-Union/assistant-sandbox/releases/latest/download/install-windows.ps1')))
+& { Write-Host 'Downloading Assistant Sandbox installer...'; $response = Invoke-WebRequest -UseBasicParsing -ErrorAction Stop 'https://raw.githubusercontent.com/Cosmic-Developers-Union/assistant-sandbox/main/internal/installer/install-windows.ps1'; & ([scriptblock]::Create($response.Content)) }
+```
+
+看到 `Installed at` 后，检查安装版本和 Bash。
+
+```powershell
 assistant-sandbox --version
-assistant-sandbox doctor
+assistant-sandbox -c 'echo sandbox-ok'
 ```
 
 如果 PowerShell 因下载标记拒绝执行，请在确认脚本来源并检查脚本后对该文件运行 `Unblock-File -LiteralPath .\install-windows.ps1`。如果单位策略仍禁止执行 PowerShell 脚本，可使用下方的便携模式。
@@ -64,6 +69,7 @@ assistant-sandbox --dir "$($PWD.Path)" --disk "$systemDisk"
 | 现象 | 操作 |
 | --- | --- |
 | 找不到 `assistant-sandbox`，或仍执行旧版 | 用 `Get-Command assistant-sandbox -All` 查看命令实际指向，重新打开 PowerShell，或直接运行安装目录中的 EXE。 |
+| 安装失败或长时间停在下载 | 用 `Get-Content (Join-Path $env:TEMP 'assistant-sandbox-install.log') -Tail 30` 查看下载地址、校验和失败日志。若 GitHub 下载不可用，可使用离线安装。 |
 | `doctor` 显示 `guest startup` 或启动超时 | 运行 `assistant-sandbox doctor --memory 768m --debug`，查看客体启动日志。检查可用内存及 `TEMP` 所在本地磁盘的剩余空间。 |
 | `doctor` 显示 `workspace` | 运行 `assistant-sandbox doctor --dir "$($PWD.Path)" --debug`，并确认当前 Windows 用户可以读取所选目录。诊断使用只读挂载。 |
 | 升级时无法替换 EXE | 退出所有 Assistant Sandbox 进程后重试，包括用 CLI 打开的桌面或 Host API 会话。 |
