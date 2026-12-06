@@ -105,6 +105,53 @@ def read_run(guest, script, shell=None, timeout_ms=None):
     return b"".join(base64.b64decode(event["data"]) for event in events if event["stream"] == "stdout")
 
 
+def check_browser(guest, shell, budget):
+    # The browser budget covers startup, independent of Host API dispatch and event replay.
+    result = read_run(guest, f"python3 - {budget} <<'PY'\n" + r'''
+import json
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+budget = int(sys.argv[1])
+title_pattern = 'Sandbox Platform Preview'
+profile = Path('/tmp/browser-check-profile')
+profile.mkdir(exist_ok=True)
+(profile / 'user.js').write_text('user_pref("browser.shell.checkDefaultBrowser", false);\n')
+log_path = Path('/tmp/firefox-check.log')
+with log_path.open('wb') as log:
+    started = time.monotonic()
+    browser = subprocess.Popen([
+        'firefox-esr', '--no-remote', '--profile', str(profile), 'http://127.0.0.1:8080',
+    ], stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+
+deadline = started + budget
+while (remaining := deadline - time.monotonic()) > 0 and browser.poll() is None:
+    try:
+        window = subprocess.run([
+            'xdotool', 'search', '--onlyvisible', '--limit', '1', '--name', title_pattern,
+            'getwindowname',
+        ], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=min(remaining, 2))
+    except subprocess.TimeoutExpired:
+        continue
+    elapsed = time.monotonic() - started
+    if window.returncode == 0 and title_pattern in window.stdout and elapsed < budget:
+        print(json.dumps({'title': window.stdout.strip(), 'seconds': elapsed}))
+        break
+    time.sleep(min(0.1, max(0, deadline - time.monotonic())))
+else:
+    status = browser.poll()
+    print(f'Firefox did not show the preview within {budget}s (process exit: {status}).', file=sys.stderr)
+    print(log_path.read_bytes()[-8192:].decode(errors='replace'), file=sys.stderr)
+    sys.exit(1)
+PY
+''', shell, timeout_ms=(budget + 5) * 1000)
+    ready = json.loads(result)
+    assert "Sandbox Platform Preview" in ready["title"] and ready["seconds"] < budget, ready
+    return ready["seconds"]
+
+
 def check(binary, engine, browser, online):
     budgets = {"uml": (6, 12, 35), "qemu": (25, 30, 110)}
     limits = (48, 50, 150) if os.name == "nt" else budgets[engine]
@@ -165,24 +212,7 @@ python3 -m http.server --bind 127.0.0.1 --directory /tmp 8080 >/tmp/http-check.l
                 assert b"403" in blocked, blocked
                 if online:
                     assert b'"name":"npm"' in read_run(guest, "curl -fsS https://registry.npmjs.org/npm/latest", shell)
-                browser_ready = None
-                if browser:
-                    started = monotonic()
-                    result = read_run(guest, """mkdir -p /tmp/browser-check-profile
-printf '%s\n' 'user_pref("browser.shell.checkDefaultBrowser", false);' > /tmp/browser-check-profile/user.js
-firefox-esr --no-remote --profile /tmp/browser-check-profile http://127.0.0.1:8080 >/tmp/firefox-check.log 2>&1 &
-browser_pid=$!
-until title=$(xdotool search --onlyvisible --limit 1 --name 'Sandbox Platform Preview' getwindowname 2>/dev/null) && [ -n "$title" ]; do
-    if ! kill -0 "$browser_pid" 2>/dev/null; then
-        cat /tmp/firefox-check.log >&2
-        exit 1
-    fi
-    sleep 0.2
-done
-printf '%s\\n' "$title"
-""", shell, timeout_ms=limits[2] * 1000)
-                    browser_ready = monotonic() - started
-                    assert b"Sandbox Platform Preview" in result and browser_ready < limits[2], browser_ready
+                browser_ready = check_browser(guest, shell, limits[2]) if browser else None
                 print(json.dumps({"engine": engine, "first_command_seconds": first,
                                   "desktop_ready_seconds": desktop, "firefox_ready_seconds": browser_ready}))
             finally:
