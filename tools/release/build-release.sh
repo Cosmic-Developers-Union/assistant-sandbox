@@ -21,17 +21,20 @@ if [ -n "${ASB_GUEST_BUNDLE_TAG:-}" ]; then
     sh tools/release/download-bundle.sh "${ASB_GUEST_BUNDLE_REPOSITORY:?}" "$ASB_GUEST_BUNDLE_TAG" linux "$bundle"
     target=linux-cli
 fi
-make "$target" GOOS=linux GOARCH=amd64 VERSION="$version" LINUX_CLI="$binary" LINUX_BUNDLE="$bundle"
+make "$target" native-go GOOS=linux GOARCH=amd64 VERSION="$version" LINUX_CLI="$binary" LINUX_BUNDLE="$bundle"
 core_dir=rust/target/x86_64-unknown-linux-gnu/release
 cp LICENSE "$staging/LICENSE"
 cp internal/installer/install.sh internal/installer/install-windows.ps1 "$staging/"
 tar -czf "$staging/assistant-sandbox-go-linux-amd64.tar.gz" LICENSE -C "$core_dir" libassistant_sandbox_go.a
 make sdk-packages SDK_OUTPUT="$staging" SDK_PYTHON="${SANDBOX_PACKAGING_PYTHON:-python3}"
 go version -m "$binary" > "$staging/SBOM.txt"
+zig_lib=$(zig env | sed -n 's/^[[:space:]]*\.lib_dir = "\([^"]*\)",$/\1/p')
 {
     printf '\nRust SDK and guest agent dependencies\n'
     "${CARGO:-cargo}" tree --locked --workspace --manifest-path rust/Cargo.toml \
         --target x86_64-unknown-linux-gnu --edges normal
+    printf '\nLinux CLI C runtime and unwinder (Zig %s)\n' "$(zig version)"
+    cat "$zig_lib/libc/musl/COPYRIGHT" "$zig_lib/libunwind/LICENSE.TXT"
 } >> "$staging/SBOM.txt"
 (
   cd "$staging"

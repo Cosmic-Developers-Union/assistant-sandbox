@@ -1,6 +1,6 @@
 # 发布资产
 
-`make release` 生成 Linux 发布文件。GitHub 标签工作流构建 Windows CLI 和镜像包，将两者加入校验清单，并在发布前验收组合。
+`make release` 生成 Linux 发布文件。Linux CLI 和它链接的宿主 Rust 运行时使用 Zig 和 musl 静态链接。Debian guest 镜像继续使用 glibc，Go SDK 静态库继续使用 GNU 工具链。GitHub 标签工作流构建 Windows CLI 和镜像包，将两者加入校验清单，并在发布前验收组合。
 
 | 资产 | 内容 |
 |---|---|
@@ -16,7 +16,7 @@
 ## 单独构建和复用镜像
 
 - `make linux-bundle` 和 `make windows-bundle` 单独生成镜像包。
-- `make linux-cli LINUX_BUNDLE=/path/to/linux.bundle` 和 `make windows-cli WINDOWS_BUNDLE=/path/to/windows.bundle` 针对现有包构建 CLI。CLI 记录默认镜像包的 SHA-256。
+- `make linux-cli LINUX_BUNDLE=/path/to/linux.bundle` 和 `make windows-cli WINDOWS_BUNDLE=/path/to/windows.bundle` 针对现有包构建 CLI。CLI 记录默认镜像包的 SHA-256，并在首次需要时从当前版本的发布仓库下载。独立安装器只下载 CLI 和校验清单。
 - 对于仅更新 CLI 的标签发布，在源码仓库设置 GitHub Actions 变量 `GUEST_BUNDLE_RELEASE_TAG`，指向一个已有的分包发行版。可通过 `GUEST_BUNDLE_REPOSITORY` 指定镜像所在仓库。工作流会校验并复用两个平台的镜像，照常验收新 CLI。清除该标签变量后，下次发布重新构建镜像。
 
 ## 独立包仓库

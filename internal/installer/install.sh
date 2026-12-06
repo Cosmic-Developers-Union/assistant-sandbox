@@ -76,21 +76,7 @@ matches_checksum() {
 
 asset=assistant-sandbox-cli-linux-amd64
 expected=$(release_checksum "$asset" 1) || exit 1
-if [ -n "$expected" ]; then
-  bundle_asset=assistant-sandbox-core-linux-amd64.bundle
-  bundle_hash=$(release_checksum "$bundle_asset") || exit 1
-  bundle_dir=$install_dir/.assistant-sandbox-bundles
-  bundle_file=$bundle_hash.bundle
-  mkdir -p -- "$bundle_dir"
-  if [ -f "$bundle_dir/$bundle_file" ] && matches_checksum "$bundle_hash" "$bundle_file" "$bundle_dir"; then
-    printf 'Reusing the installed guest bundle.\n'
-  else
-    printf 'Downloading or copying %s...\n' "$bundle_asset"
-    receive "$bundle_asset" "$stage/$bundle_file" || fail "could not download $bundle_asset"
-    matches_checksum "$bundle_hash" "$bundle_file" "$stage" || fail 'SHA-256 verification failed for the downloaded guest bundle'
-    mv -fT -- "$stage/$bundle_file" "$bundle_dir/$bundle_file"
-  fi
-else
+if [ -z "$expected" ]; then
   asset=assistant-sandbox-linux-amd64
   expected=$(release_checksum "$asset") || exit 1
 fi

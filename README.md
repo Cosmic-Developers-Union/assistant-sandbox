@@ -18,7 +18,7 @@ Assistant Sandbox 在 Windows x64 和 Linux x86-64 上启动独立的 Debian 13 
 在 PowerShell 中运行以下命令。安装器校验 SHA-256，并将 `assistant-sandbox` 加入当前用户的 PATH。
 
 ```powershell
-& { Write-Host 'Downloading Assistant Sandbox installer...'; $response = Invoke-WebRequest -UseBasicParsing -ErrorAction Stop 'https://raw.githubusercontent.com/Cosmic-Developers-Union/assistant-sandbox/main/internal/installer/install-windows.ps1'; & ([scriptblock]::Create($response.Content)) }
+& { Write-Host 'Downloading Assistant Sandbox installer...'; $response = Invoke-WebRequest -UseBasicParsing -ErrorAction Stop 'https://github.com/Cosmic-Developers-Union/assistant-sandbox/releases/latest/download/install-windows.ps1'; & ([scriptblock]::Create($response.Content)) }
 ```
 
 看到 `Installed at` 后再运行以下命令。安装日志同时写入 `$env:TEMP\assistant-sandbox-install.log`。
@@ -28,20 +28,22 @@ assistant-sandbox --version
 assistant-sandbox --dir "$($PWD.Path)" -c 'pwd; python3 --version; node --version'
 ```
 
-手动安装时，把 CLI 和对应的 `.bundle` 放在同一个目录。[Windows 安装、便携使用、固定版本和故障排查](docs/windows.md)
+首次启动沙箱时，CLI 会显示镜像下载进度，并校验和缓存镜像。离线使用时，把 CLI 和对应的 `.bundle` 放在同一个目录。[Windows 安装、便携使用、固定版本和故障排查](docs/windows.md)
 
 ### Linux x86-64 安装、使用和升级
 
 安装到 `~/.local/bin`。如果安装器更新了 shell 配置，打开新终端即可直接运行 `assistant-sandbox`。
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Cosmic-Developers-Union/assistant-sandbox/main/internal/installer/install.sh | sh
+curl -fsSL https://github.com/Cosmic-Developers-Union/assistant-sandbox/releases/latest/download/install.sh | sh
 "$HOME/.local/bin/assistant-sandbox" --version
 "$HOME/.local/bin/assistant-sandbox" doctor
 "$HOME/.local/bin/assistant-sandbox" --dir "$PWD" -c 'pwd; cat /etc/os-release'
 ```
 
-通过独立安装器安装后，用 `assistant-sandbox self update` 升级。安装器按 SHA-256 复用已有镜像，镜像相同时只需下载新 CLI。旧版内嵌镜像的安装首次迁移时，请重新运行上面的安装脚本。[升级、版本固定和卸载](docs/installation.md)
+通过独立安装器安装后，用 `assistant-sandbox self update` 升级。安装和升级只下载 CLI 及校验清单。CLI 按 SHA-256 复用已有镜像，镜像变化时会在下次使用沙箱时下载。[升级、版本固定和卸载](docs/installation.md)
+
+用 `assistant-sandbox images pull` 提前下载镜像，用 `assistant-sandbox images list` 查看缓存。[镜像管理和离线使用](docs/installation.md#管理客体镜像)
 
 ## 用 Bash 运行命令和开发工具
 
@@ -89,7 +91,7 @@ Rust 核心持有 `Sandbox`、`ShellSession` 和 `Execution`，并负责客体�
 
 ## 从源码构建
 
-Linux x86-64 需要 Go、Rust、C 工具链、Python 3、Make 和 Docker。在仓库根目录运行 `make build`，然后执行 `./assistant-sandbox doctor`。GitHub Actions 从源码生成镜像并构建发布产物。
+Linux x86-64 需要 Go、Rust、C 工具链、Zig、Python 3、Make 和 Docker。先运行 `rustup target add x86_64-unknown-linux-musl`。在仓库根目录运行 `make build`，然后执行 `./assistant-sandbox doctor`。GitHub Actions 从源码生成镜像并构建发布产物。
 
 在 Linux 构建机安装 MinGW-w64 GCC、7-Zip 和 `x86_64-pc-windows-gnu` Rust target 后，运行 `make windows` 在 `dist/` 生成 Windows CLI 和镜像包。`make windows-cli` 可针对现有镜像单独构建 CLI。[发布产物和独立包仓库](docs/release/manifest.md) · [QEMU Windows 运行文件来源](https://qemu.weilnetz.de/w64/2026/)
 

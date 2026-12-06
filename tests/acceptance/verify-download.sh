@@ -36,6 +36,11 @@ tar -tzf assistant-sandbox-go-linux-amd64.tar.gz | grep -x libassistant_sandbox_
 cli=assistant-sandbox-cli-linux-amd64
 bundle=assistant-sandbox-core-linux-amd64.bundle
 file "$cli" | grep -F 'ELF 64-bit LSB executable, x86-64'
+elf_metadata=$(LC_ALL=C readelf -lW -dW "$cli")
+if printf '%s\n' "$elf_metadata" | grep -Eq '^[[:space:]]+INTERP[[:space:]]|\(NEEDED\)'; then
+  echo 'Linux CLI must run without a dynamic loader or shared libraries' >&2
+  exit 1
+fi
 test "$(stat -c %s "$cli")" -lt "$(stat -c %s "$bundle")"
 if [ -f assistant-sandbox-cli-windows-amd64.exe ]; then
   windows_cli=assistant-sandbox-cli-windows-amd64.exe
@@ -50,18 +55,26 @@ chmod a+x "$cli"
 actual=$(PATH=/nonexistent "./$cli" --version)
 test "$actual" = "assistant-sandbox $version"
 PATH=/nonexistent "./$cli" doctor --memory 768m --dir "$PWD"
+guest_libc=$(PATH=/nonexistent "./$cli" --memory 768m -c 'getconf GNU_LIBC_VERSION')
+case "$guest_libc" in
+  'glibc '*) printf 'Guest libc: %s\n' "$guest_libc" ;;
+  *) echo "Expected glibc in the Debian guest, got: $guest_libc" >&2; exit 1 ;;
+esac
 install_stage=$(mktemp -d)
 trap 'rm -rf "$install_stage"' EXIT
-ASSISTANT_SANDBOX_INSTALL_DIR="$install_stage/bin" ASSISTANT_SANDBOX_NO_MODIFY_PATH=1 \
-  sh ./install.sh --asset-dir "$PWD"
 installed="$install_stage/bin/assistant-sandbox"
 mkdir "$install_stage/cli-assets"
 cp "$cli" SHA256SUMS "$install_stage/cli-assets/"
+ASSISTANT_SANDBOX_INSTALL_DIR="$install_stage/bin" ASSISTANT_SANDBOX_NO_MODIFY_PATH=1 \
+  sh ./install.sh --asset-dir "$install_stage/cli-assets"
+test ! -e "$install_stage/bin/.assistant-sandbox-bundles"
 cp "$installed" "$installed.previous"
 printf 'previous fixture' >> "$installed.previous"
 mv -f "$installed.previous" "$installed"
 "$installed" self update --asset-dir "$install_stage/cli-assets"
 cmp "$installed" "$cli"
+test ! -e "$install_stage/bin/.assistant-sandbox-bundles"
+ln -s "$PWD/$bundle" "$install_stage/bin/$bundle"
 actual=$(PATH=/nonexistent "$installed" exec 'printf sdk-ok')
 test "$actual" = sdk-ok
 actual=$(ASSISTANT_SANDBOX_BUNDLE="$PWD/assistant-sandbox-core-linux-amd64.bundle" \

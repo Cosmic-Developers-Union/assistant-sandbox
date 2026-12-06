@@ -1,14 +1,14 @@
 # 安装、升级和卸载 Assistant Sandbox
 
-Assistant Sandbox 为 Windows x64 和 Linux x86-64 分别发布 CLI 和 Debian 13 镜像包。独立安装器校验发行版的 `SHA256SUMS`，把 CLI 和对应镜像安装到当前用户目录。
+Assistant Sandbox 为 Windows x64 和 Linux x86-64 分别发布 CLI 和 Debian 13 镜像包。独立安装器使用发行版的 `SHA256SUMS` 校验 CLI，再将 CLI 安装到当前用户目录。首次运行沙箱时，CLI 下载对应的镜像包，在标准错误输出显示进度，校验内置的 SHA-256 后保存到用户缓存。
 
 ## 安装方式
 
 | 方式 | 适用场景 |
 | --- | --- |
 | 独立安装器 | 一条命令安装，之后通过 `assistant-sandbox self update` 升级 |
-| GitHub Releases 便携安装 | 把同一发行版的 CLI 和 `.bundle` 放在同一个目录，自行管理 PATH |
-| 离线安装 | 使用预先下载的 CLI、镜像包和同一发行版的 `SHA256SUMS` |
+| GitHub Releases 便携安装 | 下载 CLI 并自行管理 PATH，首次启动沙箱时自动获取镜像 |
+| 离线安装 | 使用预先下载的 CLI 和 `SHA256SUMS`，运行时指向本地镜像包 |
 | Go、PyPI 和 npm | 安装开发用 SDK，通过代码调用沙箱运行时 |
 
 ### Windows x64 安装
@@ -16,7 +16,7 @@ Assistant Sandbox 为 Windows x64 和 Linux x86-64 分别发布 CLI 和 Debian 1
 打开 PowerShell 并执行以下命令。
 
 ```powershell
-& { Write-Host 'Downloading Assistant Sandbox installer...'; $response = Invoke-WebRequest -UseBasicParsing -ErrorAction Stop 'https://raw.githubusercontent.com/Cosmic-Developers-Union/assistant-sandbox/main/internal/installer/install-windows.ps1'; & ([scriptblock]::Create($response.Content)) }
+& { Write-Host 'Downloading Assistant Sandbox installer...'; $response = Invoke-WebRequest -UseBasicParsing -ErrorAction Stop 'https://github.com/Cosmic-Developers-Union/assistant-sandbox/releases/latest/download/install-windows.ps1'; & ([scriptblock]::Create($response.Content)) }
 ```
 
 看到 `Installed at` 后再运行以下命令。
@@ -26,21 +26,31 @@ assistant-sandbox --version
 assistant-sandbox -c 'echo sandbox-ok'
 ```
 
-默认安装到 `%LOCALAPPDATA%\Programs\AssistantSandbox\assistant-sandbox.exe`，并加入用户 PATH。日志保存在 `%TEMP%\assistant-sandbox-install.log`。[PowerShell 安装脚本](https://raw.githubusercontent.com/Cosmic-Developers-Union/assistant-sandbox/main/internal/installer/install-windows.ps1) · [Windows 使用指南](windows.md)
+默认安装到 `%LOCALAPPDATA%\Programs\AssistantSandbox\assistant-sandbox.exe`，并加入用户 PATH。日志保存在 `%TEMP%\assistant-sandbox-install.log`。[PowerShell 安装脚本](https://github.com/Cosmic-Developers-Union/assistant-sandbox/releases/latest/download/install-windows.ps1) · [Windows 使用指南](windows.md)
 
 ### Linux x86-64 安装
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Cosmic-Developers-Union/assistant-sandbox/main/internal/installer/install.sh | sh
+curl -fsSL https://github.com/Cosmic-Developers-Union/assistant-sandbox/releases/latest/download/install.sh | sh
 "$HOME/.local/bin/assistant-sandbox" --version
 "$HOME/.local/bin/assistant-sandbox" doctor
 ```
 
-没有 `curl` 时，可以用 `wget -qO-` 下载相同的脚本。安装器在需要时为默认的 `~/.local/bin` 更新 shell 配置。打开新终端即可使用 PATH 中的命令。[Shell 安装脚本](https://raw.githubusercontent.com/Cosmic-Developers-Union/assistant-sandbox/main/internal/installer/install.sh)
+没有 `curl` 时，可以用 `wget -qO-` 下载相同的脚本。安装器在需要时为默认的 `~/.local/bin` 更新 shell 配置。打开新终端即可使用 PATH 中的命令。[Shell 安装脚本](https://github.com/Cosmic-Developers-Union/assistant-sandbox/releases/latest/download/install.sh)
 
 ### GitHub Releases 便携版
 
-Windows 下载 `assistant-sandbox-cli-windows-amd64.exe` 和 `assistant-sandbox-core-windows-amd64.bundle`。Linux 下载 `assistant-sandbox-cli-linux-amd64` 和 `assistant-sandbox-core-linux-amd64.bundle`，执行 `chmod +x assistant-sandbox-cli-linux-amd64`。两个文件放在同一个目录。若镜像保存在其他位置，可用 `ASSISTANT_SANDBOX_BUNDLE` 指定其完整路径。用同一发行版的 `SHA256SUMS` 校验文件。[GitHub Releases](https://github.com/Cosmic-Developers-Union/assistant-sandbox/releases/latest)
+Windows 下载 `assistant-sandbox-cli-windows-amd64.exe`。Linux 下载 `assistant-sandbox-cli-linux-amd64`，执行 `chmod +x assistant-sandbox-cli-linux-amd64`。离线使用时，从同一发行版下载对应的 `assistant-sandbox-core-*.bundle`，放在 CLI 旁，或将 `ASSISTANT_SANDBOX_BUNDLE` 设为镜像的完整路径。用同一发行版的 `SHA256SUMS` 校验文件。[GitHub Releases](https://github.com/Cosmic-Developers-Union/assistant-sandbox/releases/latest)
+
+## 管理客体镜像
+
+| 命令 | 用途 |
+| --- | --- |
+| `assistant-sandbox images list` | 查看缓存镜像的 SHA-256、大小和路径，以及它是否匹配当前 CLI 的默认镜像 |
+| `assistant-sandbox images pull` | 提前下载并校验当前 CLI 对应的镜像，供下次启动时使用 |
+| `assistant-sandbox images rm SHA256` | 退出沙箱后，使用列表中的完整 SHA-256 删除缓存镜像 |
+
+镜像缓存和 CLI 分开管理。删除当前镜像后，如果没有可用的本地镜像，下次启动沙箱会重新下载。随 CLI 携带的镜像、手动下载的镜像文件和通过 `ASSISTANT_SANDBOX_BUNDLE` 指定的文件可继续直接使用。
 
 ## 升级和固定版本
 
@@ -50,23 +60,20 @@ Windows 下载 `assistant-sandbox-cli-windows-amd64.exe` 和 `assistant-sandbox-
 assistant-sandbox self update
 ```
 
-镜像的 SHA-256 与本地缓存一致时，升级只下载 CLI。Windows 会在当前 CLI 进程退出后完成替换。此前安装内嵌镜像版的用户须重新运行当前页面的独立安装器一次，再用 `self update` 升级。
+升级只下载 CLI 及校验清单。新版 CLI 首次运行沙箱时会按 SHA-256 查找本地镜像，必要时再下载。Windows 会在当前 CLI 进程退出后完成替换。使用旧版 CLI 时，可重新运行最新安装器来升级。
 
-通过 `--version` 选择已发布的标签。以下命令以 `v0.4.0` 为例。
+Linux 安装器和 `self update` 接受 `--version TAG`，Windows 安装器接受 `-Version TAG`。固定到 `v0.4.0` 时，请提供同一发行版的本地镜像。
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Cosmic-Developers-Union/assistant-sandbox/main/internal/installer/install.sh |
-  sh -s -- --version v0.4.0
-assistant-sandbox self update --version v0.4.0
+sh ./install.sh --version vX.Y.Z
+assistant-sandbox self update --version vX.Y.Z
 ```
 
 ```powershell
-$url = 'https://raw.githubusercontent.com/Cosmic-Developers-Union/assistant-sandbox/main/internal/installer/install-windows.ps1'
-$installer = [scriptblock]::Create((Invoke-WebRequest -UseBasicParsing -ErrorAction Stop $url).Content)
-& $installer -Version v0.4.0
+.\install-windows.ps1 -Version vX.Y.Z
 ```
 
-如需离线安装，从同一发行版下载对应平台的 CLI、镜像包和 `SHA256SUMS`。Linux 执行 `sh ./install.sh --asset-dir ./release-assets`，Windows 执行 `.\install-windows.ps1 -AssetDirectory .\release-assets`。独立安装后的 CLI 也接受 `self update --asset-dir`。
+如需离线安装，从同一发行版下载对应平台的 CLI、镜像包和 `SHA256SUMS`。Linux 执行 `sh ./install.sh --asset-dir ./release-assets`，Windows 执行 `.\install-windows.ps1 -AssetDirectory .\release-assets`。独立安装后的 CLI 也接受 `self update --asset-dir`。运行沙箱前，把镜像放到 CLI 安装目录，或设置 `ASSISTANT_SANDBOX_BUNDLE` 指向原文件。
 
 ## 安装目录和 PATH
 
@@ -76,4 +83,4 @@ $installer = [scriptblock]::Create((Invoke-WebRequest -UseBasicParsing -ErrorAct
 
 ## 卸载
 
-退出沙箱后，可删除安装目录中的 CLI、`.assistant-sandbox-install`、`.assistant-sandbox-release-repository` 和 `.assistant-sandbox-bundles`。镜像按 SHA-256 缓存，旧缓存可在停止使用对应版本后清理。Linux 用户可以删除 shell 配置中带 `# assistant-sandbox` 的 PATH 行，fish 用户可以删除相应的 `assistant-sandbox.fish`。Windows 用户可以在系统的用户环境变量中移除安装目录。通过 `--dir` 和 `--disk` 使用的数据仍在各自的路径。
+退出沙箱后，可删除安装目录中的 CLI、`.assistant-sandbox-install`、`.assistant-sandbox-release-repository` 和 `.assistant-sandbox-bundles`。CLI 下载的镜像按 SHA-256 保存在 Linux 的 `$XDG_CACHE_HOME/assistant-sandbox/bundles`（默认 `~/.cache/assistant-sandbox/bundles`）或 Windows 的 `%LOCALAPPDATA%\assistant-sandbox\bundles`，退出沙箱后可清理旧缓存。Linux 用户可以删除 shell 配置中带 `# assistant-sandbox` 的 PATH 行，fish 用户可以删除相应的 `assistant-sandbox.fish`。Windows 用户可以在系统的用户环境变量中移除安装目录。通过 `--dir` 和 `--disk` 使用的数据仍在各自的路径。

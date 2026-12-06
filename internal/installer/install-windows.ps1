@@ -155,25 +155,7 @@ try {
     Receive-ReleaseAsset 'SHA256SUMS' $checksums
     $assetName = 'assistant-sandbox-cli-windows-amd64.exe'
     $expected = Get-ReleaseChecksum $assetName -Optional
-    if ($expected) {
-        $bundleAsset = 'assistant-sandbox-core-windows-amd64.bundle'
-        $bundleHash = Get-ReleaseChecksum $bundleAsset
-        $bundleDir = Join-Path $installDir '.assistant-sandbox-bundles'
-        New-Item -ItemType Directory -Path $bundleDir -Force | Out-Null
-        $bundle = Join-Path $bundleDir "$bundleHash.bundle"
-        if ((Test-Path -LiteralPath $bundle -PathType Leaf) -and
-            (Get-FileHash -LiteralPath $bundle -Algorithm SHA256).Hash -eq $bundleHash) {
-            Write-InstallLog 'Reusing the installed guest bundle.'
-        } else {
-            $stagedBundle = Join-Path $stage $bundleAsset
-            Receive-ReleaseAsset $bundleAsset $stagedBundle
-            Write-InstallLog "Verifying SHA-256 for $bundleAsset"
-            if ((Get-FileHash -LiteralPath $stagedBundle -Algorithm SHA256).Hash -ne $bundleHash) {
-                throw "SHA-256 verification failed for $bundleAsset. Retry with files from the same release."
-            }
-            Move-VerifiedReleaseAsset $stagedBundle $bundle
-        }
-    } else {
+    if (-not $expected) {
         $assetName = 'assistant-sandbox-windows-amd64.exe'
         $expected = Get-ReleaseChecksum $assetName
     }

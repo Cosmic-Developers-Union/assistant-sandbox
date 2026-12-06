@@ -5,7 +5,8 @@ package sandbox
 
 /*
 #cgo CFLAGS: -I${SRCDIR}/../../rust/bindings/go
-#cgo linux,amd64 LDFLAGS: -L${SRCDIR}/../../rust/target/x86_64-unknown-linux-gnu/release -lassistant_sandbox_go -ldl -lpthread -lm
+#cgo linux,amd64,!asb_musl LDFLAGS: -L${SRCDIR}/../../rust/target/x86_64-unknown-linux-gnu/release -lassistant_sandbox_go -ldl -lpthread -lm
+#cgo linux,amd64,asb_musl LDFLAGS: -L${SRCDIR}/../../rust/target/x86_64-unknown-linux-musl/release -lassistant_sandbox_go -ldl -lpthread -lm -lunwind
 #cgo windows,amd64 LDFLAGS: -L${SRCDIR}/../../rust/target/x86_64-pc-windows-gnu/release -lassistant_sandbox_go -lws2_32 -lbcrypt -lntdll -luserenv -lkernel32 -ladvapi32 -lcrypt32 -lsecur32 -liphlpapi -luser32
 #include <stdlib.h>
 #include "assistant_sandbox.h"

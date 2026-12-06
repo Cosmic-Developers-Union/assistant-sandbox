@@ -23,6 +23,16 @@ jobs:
       - run: make toolchain
       - uses: ./.github/actions/guest-images
       - run: go mod tidy -diff
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Set up the Linux SDK toolchain
+        run: |
+          python -m pip install ziglang==0.15.2 cargo-zigbuild==0.24.1
+          zig_dir=$(python -c 'import pathlib, ziglang; print(pathlib.Path(ziglang.__file__).parent)')
+          "$zig_dir/zig" version
+          echo "$zig_dir" >> "$GITHUB_PATH"
+      - run: rustup target add x86_64-unknown-linux-musl
       - run: make build
       - run: ASSISTANT_SANDBOX_BUNDLE="$PWD/assistant-sandbox" go test -p 4 ./...
       - run: python3 -m unittest discover -s tests/acceptance -p 'test_perf_samples.py'
@@ -35,15 +45,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.13"
-      - name: Set up the Linux SDK toolchain
-        run: |
-          python -m pip install ziglang==0.15.2 cargo-zigbuild==0.24.1
-          zig_dir=$(python -c 'import pathlib, ziglang; print(pathlib.Path(ziglang.__file__).parent)')
-          "$zig_dir/zig" version
-          echo "$zig_dir" >> "$GITHUB_PATH"
       - run: make test-sdks
       - name: Verify the bundled guest from a real PTY
         run: |

@@ -44,6 +44,7 @@ jobs:
           zig_dir=$(python -c 'import pathlib, ziglang; print(pathlib.Path(ziglang.__file__).parent)')
           "$zig_dir/zig" version
           echo "$zig_dir" >> "$GITHUB_PATH"
+      - run: rustup target add x86_64-unknown-linux-musl
       - name: Build release CLIs and SBOM
         shell: bash
         env:

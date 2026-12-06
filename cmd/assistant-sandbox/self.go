@@ -3,7 +3,6 @@
 package main
 
 import (
-	"context"
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
@@ -17,64 +16,54 @@ import (
 	"unicode/utf16"
 
 	"github.com/Cosmic-Developers-Union/assistant-sandbox/internal/installer"
-	"github.com/spf13/pflag"
+	"github.com/spf13/cobra"
 )
 
-func runSelf(ctx context.Context, args []string, stdout, stderr io.Writer) (int, error) {
-	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
-		_, _ = fmt.Fprintln(stdout, "Usage: assistant-sandbox self update [--version TAG | --asset-dir DIRECTORY]")
-		return 0, nil
-	}
-	if args[0] != "update" {
-		return 1, fmt.Errorf("unknown self command %q; see assistant-sandbox self --help", args[0])
-	}
-	flags := pflag.NewFlagSet("assistant-sandbox self update", pflag.ContinueOnError)
-	flags.SetOutput(stdout)
+func newSelfCommand() *cobra.Command {
+	parent := &cobra.Command{Use: "self", Short: "Manage the standalone CLI"}
+	cmd := &cobra.Command{Use: "update", Short: "Update the standalone CLI", Args: cobra.NoArgs}
+	flags := cmd.Flags()
 	requested := flags.String("version", "", "install a specific GitHub release tag")
 	assets := flags.String("asset-dir", "", "use a local directory containing release assets and SHA256SUMS")
-	help := flags.BoolP("help", "h", false, "show options")
-	if err := flags.Parse(args[1:]); err != nil {
-		return 1, err
-	}
-	if *help {
-		flags.Usage()
-		return 0, nil
-	}
-	if flags.NArg() != 0 || (*requested != "" && *assets != "") {
-		return 1, errors.New("use self update with either --version TAG or --asset-dir DIRECTORY")
-	}
-	installDir, err := standaloneInstallDir()
-	if err != nil {
-		return 1, err
-	}
-	if *assets != "" {
-		*assets, err = filepath.Abs(*assets)
+	cmd.MarkFlagsMutuallyExclusive("version", "asset-dir")
+	cmd.RunE = withExitCode(func(cmd *cobra.Command, args []string) (int, error) {
+		ctx := cmd.Context()
+		stdout, stderr := cmd.OutOrStdout(), cmd.ErrOrStderr()
+		installDir, err := standaloneInstallDir()
 		if err != nil {
 			return 1, err
 		}
-	}
-	if runtime.GOOS == "windows" {
-		if err := startWindowsUpdate(installDir, *requested, *assets, stdout, stderr); err != nil {
-			return 1, err
+		if *assets != "" {
+			*assets, err = filepath.Abs(*assets)
+			if err != nil {
+				return 1, err
+			}
 		}
-		_, _ = fmt.Fprintln(stdout, "The installer will replace the executable after this process exits. Wait for its result before reopening Assistant Sandbox.")
+		if runtime.GOOS == "windows" {
+			if err := startWindowsUpdate(installDir, *requested, *assets, stdout, stderr); err != nil {
+				return 1, err
+			}
+			_, _ = fmt.Fprintln(stdout, "The installer will replace the executable after this process exits. Wait for its result before reopening Assistant Sandbox.")
+			return 0, nil
+		}
+		scriptArgs := []string{"-s", "--"}
+		if *requested != "" {
+			scriptArgs = append(scriptArgs, "--version", *requested)
+		}
+		if *assets != "" {
+			scriptArgs = append(scriptArgs, "--asset-dir", *assets)
+		}
+		installerProcess := exec.CommandContext(ctx, "/bin/sh", scriptArgs...) //nolint:gosec // Fixed interpreter and bundled script, values are positional arguments.
+		installerProcess.Env = append(installerProcess.Environ(), "ASSISTANT_SANDBOX_INSTALL_DIR="+installDir, "ASSISTANT_SANDBOX_NO_MODIFY_PATH=1")
+		installerProcess.Stdin = strings.NewReader(installer.Linux)
+		installerProcess.Stdout, installerProcess.Stderr = stdout, stderr
+		if err := installerProcess.Run(); err != nil {
+			return 1, fmt.Errorf("self update: %w", err)
+		}
 		return 0, nil
-	}
-	scriptArgs := []string{"-s", "--"}
-	if *requested != "" {
-		scriptArgs = append(scriptArgs, "--version", *requested)
-	}
-	if *assets != "" {
-		scriptArgs = append(scriptArgs, "--asset-dir", *assets)
-	}
-	cmd := exec.CommandContext(ctx, "/bin/sh", scriptArgs...) //nolint:gosec // Fixed interpreter and bundled script, values are positional arguments.
-	cmd.Env = append(cmd.Environ(), "ASSISTANT_SANDBOX_INSTALL_DIR="+installDir, "ASSISTANT_SANDBOX_NO_MODIFY_PATH=1")
-	cmd.Stdin = strings.NewReader(installer.Linux)
-	cmd.Stdout, cmd.Stderr = stdout, stderr
-	if err := cmd.Run(); err != nil {
-		return 1, fmt.Errorf("self update: %w", err)
-	}
-	return 0, nil
+	})
+	parent.AddCommand(cmd)
+	return parent
 }
 
 func standaloneInstallDir() (string, error) {

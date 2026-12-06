@@ -15,90 +15,83 @@ import (
 	"time"
 
 	sandbox "github.com/Cosmic-Developers-Union/assistant-sandbox/sdk/go"
-	"github.com/spf13/pflag"
+	"github.com/spf13/cobra"
 )
 
-func runDoctor(ctx context.Context, args []string, stdout, stderr io.Writer) (int, error) {
-	flags := pflag.NewFlagSet("assistant-sandbox doctor", pflag.ContinueOnError)
-	flags.SetOutput(stdout)
+func newDoctorCommand() *cobra.Command {
+	cmd := &cobra.Command{Use: "doctor", Short: "Check the installation and boot a guest", Args: cobra.NoArgs}
+	flags := cmd.Flags()
 	dir := flags.String("dir", "", "check a host workspace by mounting it read-only")
 	engine := flags.String("engine", "auto", "guest engine: auto, uml, or qemu")
 	memory := flags.String("memory", "4g", "guest memory (256m..16g)")
 	debug := flags.Bool("debug", false, "include backend startup diagnostics")
-	help := flags.BoolP("help", "h", false, "show options")
-	if err := flags.Parse(args); err != nil {
-		return 1, err
-	}
-	if *help {
-		_, _ = fmt.Fprintln(stdout, "Usage: assistant-sandbox doctor [options]")
-		flags.PrintDefaults()
-		return 0, nil
-	}
-	if flags.NArg() != 0 {
-		return 1, fmt.Errorf("doctor does not take positional arguments: %v", flags.Args())
-	}
-	memoryBytes, err := parseMemory(*memory)
-	if err != nil {
-		return 1, err
-	}
-	selected, err := doctorEngine(*engine)
-	if err != nil {
-		return 1, err
-	}
-	_, _ = fmt.Fprintf(stdout, "[ok] Host: %s/%s, assistant-sandbox %s, engine %s, memory %s\n",
-		runtime.GOOS, runtime.GOARCH, version, selected, *memory)
-	if selected == "qemu" {
-		if override := os.Getenv("ASSISTANT_SANDBOX_QEMU"); override != "" {
-			if err := checkDoctorFile(override); err != nil {
-				return 1, fmt.Errorf("QEMU: set ASSISTANT_SANDBOX_QEMU to a valid executable or unset it: %w", err)
-			}
-		} else if runtime.GOOS == "linux" {
-			if _, err := exec.LookPath("qemu-system-x86_64"); err != nil {
-				return 1, fmt.Errorf("QEMU: install qemu-system-x86_64 or use --engine uml: %w", err)
-			}
-		}
-	}
-	r, err := cliRuntime()
-	if err == nil {
-		err = checkDoctorFile(r.Bundle)
-	}
-	if err != nil {
-		return 1, fmt.Errorf("bundle: %w", err)
-	}
-	_, _ = fmt.Fprintf(stdout, "[ok] Bundle file readable: %s\n", r.Bundle)
-	if err := checkDoctorTemp(); err != nil {
-		return 1, fmt.Errorf("temporary directory: use a writable local TEMP (Windows) or TMPDIR (Linux): %w", err)
-	}
-	_, _ = fmt.Fprintf(stdout, "[ok] Temporary directory writable: %s\n", os.TempDir())
-	workspace := *dir
-	if workspace != "" {
-		workspace, err = checkDoctorWorkspace(workspace)
+	cmd.RunE = withExitCode(func(cmd *cobra.Command, args []string) (int, error) {
+		ctx := cmd.Context()
+		stdout, stderr := cmd.OutOrStdout(), cmd.ErrOrStderr()
+		memoryBytes, err := parseMemory(*memory)
 		if err != nil {
-			return 1, fmt.Errorf("workspace: pass an existing, readable directory to --dir: %w", err)
+			return 1, err
 		}
-		_, _ = fmt.Fprintf(stdout, "[ok] Host workspace readable: %s (guest mount is read-only)\n", workspace)
-	}
-	_, _ = fmt.Fprintln(stdout, "Checking guest startup and Bash execution...")
-	var output sync.Mutex
-	guest, err := r.Create(ctx, sandbox.Options{
-		Engine: selected, Directory: workspace, ReadOnly: workspace != "",
-		MemoryMiB: memoryBytes >> 20, Debug: *debug,
-	}, lockedWriter{mu: &output, writer: stderr})
-	if err != nil {
-		return 1, fmt.Errorf("guest startup (%s): check the guest bundle and available memory; try doctor --memory 768m --debug: %w", selected, err)
-	}
-	_, _ = fmt.Fprintln(stdout, "[ok] Guest startup: command channel ready")
-	probeErr := doctorGuest(ctx, guest, stderr, &output)
-	closeErr := guest.Close()
-	if probeErr != nil || closeErr != nil {
-		if closeErr != nil {
-			closeErr = fmt.Errorf("guest shutdown: %w", closeErr)
+		selected, err := doctorEngine(*engine)
+		if err != nil {
+			return 1, err
 		}
-		return 1, errors.Join(probeErr, closeErr)
-	}
-	_, _ = fmt.Fprintln(stdout, "[ok] Guest command: Debian Bash and workspace access")
-	_, _ = fmt.Fprintln(stdout, "[ok] Guest shutdown")
-	return 0, nil
+		_, _ = fmt.Fprintf(stdout, "[ok] Host: %s/%s, assistant-sandbox %s, engine %s, memory %s\n",
+			runtime.GOOS, runtime.GOARCH, version, selected, *memory)
+		if selected == "qemu" {
+			if override := os.Getenv("ASSISTANT_SANDBOX_QEMU"); override != "" {
+				if err := checkDoctorFile(override); err != nil {
+					return 1, fmt.Errorf("QEMU: set ASSISTANT_SANDBOX_QEMU to a valid executable or unset it: %w", err)
+				}
+			} else if runtime.GOOS == "linux" {
+				if _, err := exec.LookPath("qemu-system-x86_64"); err != nil {
+					return 1, fmt.Errorf("QEMU: install qemu-system-x86_64 or use --engine uml: %w", err)
+				}
+			}
+		}
+		r, err := cliRuntime(ctx, stderr)
+		if err == nil {
+			err = checkDoctorFile(r.Bundle)
+		}
+		if err != nil {
+			return 1, fmt.Errorf("bundle: %w", err)
+		}
+		_, _ = fmt.Fprintf(stdout, "[ok] Bundle file readable: %s\n", r.Bundle)
+		if err := checkDoctorTemp(); err != nil {
+			return 1, fmt.Errorf("temporary directory: use a writable local TEMP (Windows) or TMPDIR (Linux): %w", err)
+		}
+		_, _ = fmt.Fprintf(stdout, "[ok] Temporary directory writable: %s\n", os.TempDir())
+		workspace := *dir
+		if workspace != "" {
+			workspace, err = checkDoctorWorkspace(workspace)
+			if err != nil {
+				return 1, fmt.Errorf("workspace: pass an existing, readable directory to --dir: %w", err)
+			}
+			_, _ = fmt.Fprintf(stdout, "[ok] Host workspace readable: %s (guest mount is read-only)\n", workspace)
+		}
+		_, _ = fmt.Fprintln(stdout, "Checking guest startup and Bash execution...")
+		var output sync.Mutex
+		guest, err := r.Create(ctx, sandbox.Options{
+			Engine: selected, Directory: workspace, ReadOnly: workspace != "",
+			MemoryMiB: memoryBytes >> 20, Debug: *debug,
+		}, lockedWriter{mu: &output, writer: stderr})
+		if err != nil {
+			return 1, fmt.Errorf("guest startup (%s): check the guest bundle and available memory; try doctor --memory 768m --debug: %w", selected, err)
+		}
+		_, _ = fmt.Fprintln(stdout, "[ok] Guest startup: command channel ready")
+		probeErr := doctorGuest(ctx, guest, stderr, &output)
+		closeErr := guest.Close()
+		if probeErr != nil || closeErr != nil {
+			if closeErr != nil {
+				closeErr = fmt.Errorf("guest shutdown: %w", closeErr)
+			}
+			return 1, errors.Join(probeErr, closeErr)
+		}
+		_, _ = fmt.Fprintln(stdout, "[ok] Guest command: Debian Bash and workspace access")
+		_, _ = fmt.Fprintln(stdout, "[ok] Guest shutdown")
+		return 0, nil
+	})
+	return cmd
 }
 
 func doctorEngine(engine string) (string, error) {

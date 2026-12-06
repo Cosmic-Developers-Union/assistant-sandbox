@@ -27,7 +27,6 @@ try {
     $checksums = Join-Path $assetDir 'SHA256SUMS'
     Set-Content -LiteralPath $checksums -Value "$binaryHash  $assetName" -Encoding Ascii
     if ($bundleHash) {
-        Copy-Item -LiteralPath $bundle -Destination $assetDir
         Add-Content -LiteralPath $checksums -Value "$bundleHash  $bundleAsset" -Encoding Ascii
     }
     $env:LOCALAPPDATA = $fixture
@@ -36,14 +35,8 @@ try {
     & ([scriptblock]::Create((Get-Content -Raw -LiteralPath $installer))) -AssetDirectory $assetDir
     if ((Get-Command assistant-sandbox.exe).Source -ne $installed) { throw 'Installed executable was not found on PATH.' }
     if ((& $installed --version) -ne $expectedVersion) { throw 'Unexpected installed version.' }
-    if ($bundleHash) {
-        $cachedBundle = Join-Path (Split-Path -Parent $installed) ".assistant-sandbox-bundles\$bundleHash.bundle"
-        if ((Get-FileHash -LiteralPath $cachedBundle).Hash -ne $bundleHash) { throw 'Wrong cached bundle.' }
-        # The app must upgrade and start using only the verified local image.
-        Remove-Item -LiteralPath (Join-Path $assetDir $bundleAsset)
-        & $installed doctor --memory 768m
-        if ($LASTEXITCODE -ne 0) { throw 'Installed CLI could not start the cached bundle.' }
-    }
+    $bundleCache = Join-Path (Split-Path -Parent $installed) '.assistant-sandbox-bundles'
+    if (Test-Path -LiteralPath $bundleCache) { throw 'The installer created a guest bundle cache.' }
 
     Move-Item -LiteralPath $installed -Destination "$installed.previous"
     Set-Content -LiteralPath $installed -Value 'previous version' -Encoding Ascii
@@ -69,6 +62,18 @@ try {
         } until ($updated -or [DateTime]::UtcNow -gt $deadline)
         if (-not $updated -or (Get-FileHash -LiteralPath $installed).Hash -ne $binaryHash) {
             throw 'Native self update did not replace the executable.'
+        }
+    }
+
+    if (Test-Path -LiteralPath $bundleCache) { throw 'The upgrade created a guest bundle cache.' }
+    if ($bundleHash) {
+        $previousBundle = $env:ASSISTANT_SANDBOX_BUNDLE
+        try {
+            $env:ASSISTANT_SANDBOX_BUNDLE = $bundle
+            & $installed doctor --memory 768m
+            if ($LASTEXITCODE -ne 0) { throw 'Installed CLI could not start with an offline bundle.' }
+        } finally {
+            $env:ASSISTANT_SANDBOX_BUNDLE = $previousBundle
         }
     }
 

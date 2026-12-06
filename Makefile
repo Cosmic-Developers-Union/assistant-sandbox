@@ -14,6 +14,8 @@ GOLANGCI_LINT_VERSION := v2.14.0
 CARGO ?= cargo
 SDK_TARGET := x86_64-unknown-linux-gnu
 SDK_BIN_DIR := rust/target/$(SDK_TARGET)/release
+LINUX_MUSL_TARGET := x86_64-unknown-linux-musl
+LINUX_MUSL_CC := $(CURDIR)/tools/cc-linux-musl.sh
 WINDOWS_TARGET := x86_64-pc-windows-gnu
 WINDOWS_CC ?= x86_64-w64-mingw32-gcc-posix
 WINDOWS_AR ?= x86_64-w64-mingw32-ar
@@ -32,13 +34,14 @@ define stamp-native-library
 		mv -f "sdk/go/z_native_$(2)_amd64.go.tmp" "sdk/go/z_native_$(2)_amd64.go"
 endef
 
-.PHONY: build guest-assets rootfs install release linux-release linux-cli linux-bundle windows windows-cli windows-bundle windows-native nano nano-web clean lint test test-sdks toolchain offline-check getting-started perf-native native-go sdk-packages
+.PHONY: build guest-assets rootfs install release linux-release linux-cli linux-bundle windows windows-cli windows-bundle windows-native nano nano-web clean lint test test-sdks toolchain offline-check getting-started perf-native native-go native-go-musl sdk-packages
 
-build: guest-assets native-go
+build: guest-assets native-go native-go-musl
 	@set -e; output=$$(mktemp "$(CLI_OUTPUT).tmp.XXXXXX"); trap 'rm -f "$$output"' EXIT; \
-		CGO_ENABLED=1 go build -trimpath -tags netgo,osusergo -ldflags "-linkmode external -extldflags -static -X main.version=$(VERSION)" -o "$$output" ./cmd/assistant-sandbox; \
+		CGO_ENABLED=1 CC="$(LINUX_MUSL_CC)" go build -trimpath -tags netgo,osusergo,asb_musl -ldflags "-linkmode external -extldflags -static -X main.version=$(VERSION)" -o "$$output" ./cmd/assistant-sandbox; \
 		python3 tools/pack-bundle.py "$$output" "$(SDK_BIN_DIR)/assistant-sandbox-guest-agent"; \
-		chmod 0755 "$$output"; mv -f "$$output" "$(CLI_OUTPUT)"
+		chmod 0755 "$$output"; mv -f "$$output" "$(CLI_OUTPUT)"; \
+		printf 'Built %s\n' "$(CLI_OUTPUT)"
 
 guest-assets:
 	@sh guest/hostroot/build-assets.sh
@@ -49,6 +52,12 @@ native-go:
 	$(call stamp-native-library,$(SDK_BIN_DIR)/libassistant_sandbox_go.a,linux)
 	@$(CARGO) run --quiet --locked --manifest-path rust/Cargo.toml -p assistant-sandbox-core --example describe-sdk \
 		| python3 tools/generate-sdk.py
+
+native-go-musl:
+	@CC_x86_64_unknown_linux_musl="$(LINUX_MUSL_CC)" CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER="$(LINUX_MUSL_CC)" \
+		CARGO_TARGET_DIR="$(CURDIR)/rust/target" RUSTFLAGS='-C target-feature=+crt-static' \
+		$(CARGO) build --release --locked --manifest-path rust/Cargo.toml --target $(LINUX_MUSL_TARGET) -p assistant-sandbox-go
+	$(call stamp-native-library,rust/target/$(LINUX_MUSL_TARGET)/release/libassistant_sandbox_go.a,musl_linux)
 
 rootfs:
 	sh guest/hostroot/build-uml-root.sh
@@ -69,14 +78,15 @@ linux-bundle: guest-assets native-go
 linux-release: linux-bundle
 	$(MAKE) linux-cli
 
-linux-cli: native-go
+linux-cli: native-go-musl
 	@mkdir -p "$(dir $(LINUX_CLI))"
 	@set -e; digest=$$(sha256sum < "$(LINUX_BUNDLE)"); digest=$${digest%% *}; \
 		output=$$(mktemp "$(LINUX_CLI).tmp.XXXXXX"); trap 'rm -f "$$output"' EXIT; \
-		CGO_ENABLED=1 GOOS=linux GOARCH=amd64 go build -trimpath -tags netgo,osusergo \
+		CGO_ENABLED=1 GOOS=linux GOARCH=amd64 CC="$(LINUX_MUSL_CC)" go build -trimpath -tags netgo,osusergo,asb_musl \
 		-ldflags "-linkmode external -extldflags -static -X main.version=$(VERSION) -X main.bundleDigest=$$digest" \
 		-o "$$output" ./cmd/assistant-sandbox; \
-		chmod 0755 "$$output"; mv -f "$$output" "$(LINUX_CLI)"
+		chmod 0755 "$$output"; mv -f "$$output" "$(LINUX_CLI)"; \
+		printf 'Built %s\n' "$(LINUX_CLI)"
 
 windows: windows-bundle
 	$(MAKE) windows-cli

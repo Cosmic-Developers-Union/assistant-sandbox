@@ -4,10 +4,10 @@ Assistant Sandbox Windows x64 版分为 CLI 和客体镜像包。镜像包含 QE
 
 ## 安装到当前用户
 
-在 PowerShell 中执行以下命令。脚本校验下载后安装到 `$env:LOCALAPPDATA\Programs\AssistantSandbox\assistant-sandbox.exe`，并将目录添加到当前用户的 PATH。[下载 PowerShell 安装脚本](https://raw.githubusercontent.com/Cosmic-Developers-Union/assistant-sandbox/main/internal/installer/install-windows.ps1) · [完整安装指南](installation.md)
+在 PowerShell 中执行以下命令。脚本校验下载后安装到 `$env:LOCALAPPDATA\Programs\AssistantSandbox\assistant-sandbox.exe`，并将目录添加到当前用户的 PATH。[下载 PowerShell 安装脚本](https://github.com/Cosmic-Developers-Union/assistant-sandbox/releases/latest/download/install-windows.ps1) · [完整安装指南](installation.md)
 
 ```powershell
-& { Write-Host 'Downloading Assistant Sandbox installer...'; $response = Invoke-WebRequest -UseBasicParsing -ErrorAction Stop 'https://raw.githubusercontent.com/Cosmic-Developers-Union/assistant-sandbox/main/internal/installer/install-windows.ps1'; & ([scriptblock]::Create($response.Content)) }
+& { Write-Host 'Downloading Assistant Sandbox installer...'; $response = Invoke-WebRequest -UseBasicParsing -ErrorAction Stop 'https://github.com/Cosmic-Developers-Union/assistant-sandbox/releases/latest/download/install-windows.ps1'; & ([scriptblock]::Create($response.Content)) }
 ```
 
 下载安装包时，PowerShell 会显示已下载大小和速度，服务器提供文件大小时也会显示百分比。安装日志每隔约五秒记录一次进度。看到 `Installed at` 后，检查安装版本和 Bash。
@@ -43,10 +43,10 @@ assistant-sandbox --dir "$($PWD.Path)" --disk "$systemDisk"
 ## 更新或升级 Windows CLI
 
 1. 在 Bash 中执行 `exit`，关闭正在运行的沙箱和桌面会话。
-2. 运行 `assistant-sandbox self update`，并等待安装器报告结果。本地已有同一 SHA-256 的镜像时，只下载 CLI。首次从内嵌镜像版迁移时，重新运行本页的安装脚本。
+2. 运行 `assistant-sandbox self update`，并等待安装器报告结果。安装和更新只下载 CLI 及校验清单。首次启动沙箱时，CLI 下载并校验所需镜像，后续使用相同 SHA-256 的本地缓存。
 3. 运行 `assistant-sandbox --version` 和 `assistant-sandbox doctor`，然后用原来的 `--dir` 和 `--disk` 路径启动项目。
 
-使用 `-Version` 可以固定到已发布标签。离线安装时，把该发行版的 CLI、Windows `.bundle` 和 `SHA256SUMS` 放在同一个目录，并通过 `-AssetDirectory` 指向它。
+使用 `-Version` 可以固定到已发布标签。离线安装时，用 `-AssetDirectory` 指定包含 CLI 和 `SHA256SUMS` 的目录。运行沙箱时，将 `$env:ASSISTANT_SANDBOX_BUNDLE` 指向同一发行版的 Windows `.bundle`，或将镜像放到 CLI 旁。
 
 ```powershell
 .\install-windows.ps1 -Version vX.Y.Z
@@ -55,14 +55,14 @@ assistant-sandbox --dir "$($PWD.Path)" --disk "$systemDisk"
 
 ## 便携运行
 
-下载 `assistant-sandbox-cli-windows-amd64.exe` 和 `assistant-sandbox-core-windows-amd64.bundle`，并把它们放在同一个目录。可以用 `Get-FileHash -Algorithm SHA256` 核对同一发行版的 `SHA256SUMS`。
+下载 `assistant-sandbox-cli-windows-amd64.exe`。CLI 会在首次运行沙箱时下载镜像。离线使用时，将同一发行版的 `assistant-sandbox-core-windows-amd64.bundle` 放在 CLI 旁。可以用 `Get-FileHash -Algorithm SHA256` 核对同一发行版的 `SHA256SUMS`。
 
 ```powershell
 .\assistant-sandbox-cli-windows-amd64.exe --version
 .\assistant-sandbox-cli-windows-amd64.exe --dir "$($PWD.Path)" -c 'echo sandbox-ok'
 ```
 
-升级便携版时，先退出沙箱，再使用新发行版配套的 CLI 和镜像文件。
+升级便携版时，先退出沙箱，再替换 CLI。使用离线模式时，同时准备新版本的镜像文件。
 
 ## 故障排查
 
