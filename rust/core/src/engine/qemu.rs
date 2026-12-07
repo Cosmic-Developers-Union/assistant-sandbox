@@ -228,6 +228,7 @@ fn run_once(
         .iter()
         .map(|mount| (mount.target.as_str(), "auto"))
         .collect::<Vec<_>>();
+    trace("guest disks ready");
     boot::write(
         assets,
         boot::Machine::Qemu {
@@ -246,7 +247,8 @@ fn run_once(
     let mut kernel_args = String::from("rdinit=/init console=ttyS1 panic=-1 printk.time=1");
     if launch.debug {
         // The second legacy serial port is also wired to the kernel log socket.
-        kernel_args.push_str(" loglevel=6 earlycon=uart8250,io,0x2f8,115200n8");
+        kernel_args
+            .push_str(" loglevel=6 earlyprintk=serial,ttyS1,115200 initcall_debug log_buf_len=1M");
     } else {
         kernel_args.push_str(" loglevel=4");
     }
@@ -290,6 +292,10 @@ fn run_once(
         command.args(["-serial", "null"]);
     }
     let kernel_log = Channel::add(&mut command, "kernel-log", true)?;
+    let firmware_log = launch
+        .debug
+        .then(|| Channel::firmware(&mut command))
+        .transpose()?;
     let stderr = Channel::add(&mut command, "error", false)?;
     let control = Channel::add(&mut command, "control", false)?;
     let archive = Channel::add(&mut command, "archive", false)?;
@@ -321,6 +327,7 @@ fn run_once(
         qemu_diagnostics(qemu_log, startup_diagnostics, accelerator, &whpx_failed)
     });
     let mut kernel_log_worker = None;
+    let mut firmware_log_worker = None;
     let result = (|| {
         let until = Instant::now() + BOOT_TIMEOUT;
         let kernel_log = kernel_log.connect(&mut child.0, until, &stop)?;
@@ -329,6 +336,13 @@ fn run_once(
             Some(diagnostics) => trace_kernel_log(kernel_log, diagnostics, started),
             None => collect_log(kernel_log),
         }));
+        if let Some(firmware_log) = firmware_log {
+            let socket = firmware_log.connect(&mut child.0, until, &stop)?;
+            let firmware_diagnostics = diagnostics.try_clone()?;
+            firmware_log_worker = Some(thread::spawn(move || {
+                trace_firmware_log(socket, firmware_diagnostics, started);
+            }));
+        }
         let stdout = stdout.connect(&mut child.0, until, &stop)?;
         let stderr = stderr.connect(&mut child.0, until, &stop)?;
         let mut control = BufReader::new(control.connect(&mut child.0, until, &stop)?);
@@ -434,6 +448,9 @@ fn run_once(
     }
     let kernel_log =
         kernel_log_worker.map_or_else(Vec::new, |worker| worker.join().unwrap_or_default());
+    if let Some(worker) = firmware_log_worker {
+        let _ = worker.join();
+    }
     if launch.debug || result.is_err() {
         let details = format!(
             "{}{}",
@@ -450,12 +467,97 @@ fn run_once(
     result
 }
 
-fn trace_kernel_log(reader: impl Read, mut diagnostics: impl Write, started: Instant) -> Vec<u8> {
-    let mut reader = BufReader::new(reader);
+fn trace_kernel_log(
+    mut reader: impl Read,
+    mut diagnostics: impl Write,
+    started: Instant,
+) -> Vec<u8> {
+    let mut buffer = [0; 8192];
     let mut line = Vec::new();
     let mut log = Vec::new();
     let mut first = true;
     let mut previous_phase = 0.0;
+    let mut markers = [
+        (
+            b"Decompressing Linux...".as_slice(),
+            "kernel decompressor output received",
+            false,
+        ),
+        (
+            b"Booting the kernel".as_slice(),
+            "kernel decompressor handoff received",
+            false,
+        ),
+    ];
+    while let Ok(count) = reader.read(&mut buffer) {
+        if count == 0 {
+            break;
+        }
+        let received = started.elapsed().as_secs_f64();
+        for fragment in buffer[..count].split_inclusive(|byte| *byte == b'\n') {
+            line.extend_from_slice(fragment);
+            for (marker, label, seen) in &mut markers {
+                if !*seen && line.windows(marker.len()).any(|part| part == *marker) {
+                    *seen = true;
+                    let _ = diagnostics
+                        .write_all(format!("debug: qemu +{received:.3}s {label}\n").as_bytes());
+                }
+            }
+            if !fragment.ends_with(b"\n") && line.len() < 8192 {
+                continue;
+            }
+            let text = String::from_utf8_lossy(&line);
+            if let Some((guest_time, message)) = kernel_log_entry(text.trim_end()) {
+                if first {
+                    first = false;
+                    let _ = diagnostics.write_all(format!(
+                    "debug: qemu +{received:.3}s first kernel serial line received (guest +{guest_time:.3}s)\n"
+                ).as_bytes());
+                }
+                if let Some(phase) = message.strip_prefix("assistant-boot: ") {
+                    if phase == "initramfs entry" {
+                        let _ = diagnostics.write_all(
+                            format!("debug: qemu +{received:.3}s initramfs entry received\n")
+                                .as_bytes(),
+                        );
+                    }
+                    let gap_ms = (guest_time - previous_phase) * 1000.0;
+                    let _ = diagnostics.write_all(format!(
+                    "debug: guest +{guest_time:.3}s ({gap_ms:+.1} ms) {phase} [host +{received:.3}s]\n"
+                ).as_bytes());
+                    previous_phase = guest_time;
+                    line.clear();
+                    continue;
+                }
+                if let Some(profile) = message.strip_prefix("assistant-boot-profile: ") {
+                    let _ = diagnostics
+                        .write_all(format!("debug: boot-profile {profile}\n").as_bytes());
+                    line.clear();
+                    continue;
+                }
+            }
+            log.extend_from_slice(&line);
+            if log.len() > 64 << 10 {
+                log.drain(..log.len() - (64 << 10));
+            }
+            line.clear();
+        }
+    }
+    log.extend_from_slice(&line);
+    for (_, label, seen) in markers {
+        if !seen {
+            let _ = diagnostics
+                .write_all(format!("debug: boot-profile marker unavailable: {label}\n").as_bytes());
+        }
+    }
+    log
+}
+
+fn trace_firmware_log(reader: impl Read, mut diagnostics: impl Write, started: Instant) {
+    let mut reader = BufReader::new(reader);
+    let mut line = Vec::new();
+    let mut first = true;
+    let mut last = None;
     while reader
         .by_ref()
         .take(8192)
@@ -465,36 +567,25 @@ fn trace_kernel_log(reader: impl Read, mut diagnostics: impl Write, started: Ins
     {
         let received = started.elapsed().as_secs_f64();
         let text = String::from_utf8_lossy(&line);
-        if let Some((guest_time, message)) = kernel_log_entry(text.trim_end()) {
-            if first {
-                first = false;
-                let _ = diagnostics.write_all(format!(
-                    "debug: qemu +{received:.3}s first kernel serial line received (guest +{guest_time:.3}s)\n"
-                ).as_bytes());
+        let text = text.trim();
+        if !text.is_empty() {
+            if first || text.starts_with("Booting from ") {
+                let _ = diagnostics.write_all(
+                    format!("debug: firmware [host +{received:.3}s] {text}\n").as_bytes(),
+                );
             }
-            if let Some(phase) = message.strip_prefix("assistant-boot: ") {
-                if phase == "initramfs entry" {
-                    let _ = diagnostics.write_all(
-                        format!("debug: qemu +{received:.3}s initramfs entry received\n")
-                            .as_bytes(),
-                    );
-                }
-                let gap_ms = (guest_time - previous_phase) * 1000.0;
-                let _ = diagnostics.write_all(format!(
-                    "debug: guest +{guest_time:.3}s ({gap_ms:+.1} ms) {phase} [host +{received:.3}s]\n"
-                ).as_bytes());
-                previous_phase = guest_time;
-                line.clear();
-                continue;
-            }
-        }
-        log.extend_from_slice(&line);
-        if log.len() > 64 << 10 {
-            log.drain(..log.len() - (64 << 10));
+            first = false;
+            last = Some((received, text.to_owned()));
         }
         line.clear();
     }
-    log
+    if let Some((received, text)) = last {
+        let _ = diagnostics.write_all(
+            format!("debug: firmware [host +{received:.3}s] last line: {text}\n").as_bytes(),
+        );
+    } else {
+        let _ = diagnostics.write_all(b"debug: firmware no debug port output received\n");
+    }
 }
 
 fn kernel_log_entry(line: &str) -> Option<(f64, &str)> {
@@ -923,7 +1014,7 @@ fn attach_disk(command: &mut Command, path: &Path, index: usize, read_only: bool
 struct Channel(TcpListener);
 
 impl Channel {
-    fn add(command: &mut Command, id: &str, serial: bool) -> io::Result<Self> {
+    fn socket(command: &mut Command, id: &str) -> io::Result<Self> {
         let socket = TcpListener::bind(("127.0.0.1", 0))?;
         socket.set_nonblocking(true)?;
         let port = socket.local_addr()?.port();
@@ -931,6 +1022,17 @@ impl Channel {
             "-chardev",
             &format!("socket,id={id},host=127.0.0.1,port={port},nodelay=on"),
         ]);
+        Ok(Self(socket))
+    }
+
+    fn firmware(command: &mut Command) -> io::Result<Self> {
+        let channel = Self::socket(command, "firmware-log")?;
+        command.args(["-device", "isa-debugcon,iobase=0x402,chardev=firmware-log"]);
+        Ok(channel)
+    }
+
+    fn add(command: &mut Command, id: &str, serial: bool) -> io::Result<Self> {
+        let channel = Self::socket(command, id)?;
         if serial {
             command.args(["-serial", &format!("chardev:{id}")]);
         } else {
@@ -939,7 +1041,7 @@ impl Channel {
                 &format!("virtserialport,chardev={id},name=assistant-{id}"),
             ]);
         }
-        Ok(Self(socket))
+        Ok(channel)
     }
 
     fn connect(

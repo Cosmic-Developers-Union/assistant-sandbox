@@ -61,6 +61,11 @@ if __name__ == "__main__":
         assert matches, (point, diagnostics)
         host_times.append(float(matches[-1]))
     assert host_times == sorted(host_times), (host_times, diagnostics)
+    for point in (b"kernel decompressor output received", b"kernel decompressor handoff received"):
+        assert re.search(rb"debug: qemu \+[0-9.]+s " + point, diagnostics), diagnostics
+    assert b"debug: firmware " in diagnostics, diagnostics
+    assert re.search(rb"debug: boot-profile initcalls captured [1-9][0-9]*", diagnostics), diagnostics
+    assert re.search(rb"debug: boot-profile initcall +[0-9.]+ ms ", diagnostics), diagnostics
     for phase in (
         b"initramfs entry", b"base root mounted", b"overlay root mounted",
         b"guest shell entered", b"workspace setup complete", b"APT relay ready",

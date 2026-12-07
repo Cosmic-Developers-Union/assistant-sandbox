@@ -318,7 +318,11 @@ fn session(
         Mode::Script => writeln!(script, "{input}{shell}{flags} -s{source} >\"$output\" 2>\"$diagnostic\"").unwrap(),
         Mode::Exec => writeln!(script, "{input}dbus-run-session -- /run/assistant-sandbox/agent{source} >\"$output\" 2>\"$diagnostic\"").unwrap(),
     }
-    script.push_str("code=$?\nbb sync\n");
+    script.push_str("code=$?\n");
+    if trace {
+        script.push_str(include_str!("boot-profile.sh"));
+    }
+    script.push_str("bb sync\n");
     match machine {
         #[cfg(target_os = "linux")]
         Machine::Uml => script.push_str("printf '%s\\n' \"$code\" >/proc/exitcode\n"),
