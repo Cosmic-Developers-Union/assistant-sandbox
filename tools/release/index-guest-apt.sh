@@ -24,10 +24,12 @@ test -s "$stage/Packages"
 gzip -n -c "$stage/Packages" >"$stage/Packages.gz"
 mv "$stage/Packages" "$stage/Packages.gz" "$packages/"
 for name in Packages Packages.gz; do
-    digest=$(sha256sum <"$packages/$name")
-    digest=${digest%% *}
-    mkdir -p "$packages/by-hash/SHA256"
-    cp "$packages/$name" "$packages/by-hash/SHA256/$digest"
+    for algorithm in 256 512; do
+        digest=$(sha"${algorithm}"sum <"$packages/$name")
+        digest=${digest%% *}
+        mkdir -p "$packages/by-hash/SHA$algorithm"
+        cp "$packages/$name" "$packages/by-hash/SHA$algorithm/$digest"
+    done
 done
 
 apt-ftparchive \
