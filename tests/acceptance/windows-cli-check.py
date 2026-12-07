@@ -3,13 +3,14 @@
 
 """Verify the Windows CLI and retain its startup diagnostics on timeout."""
 
+import os
 from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory, TemporaryFile
 
 
-def check(binary, arguments, expected, *, expected_code=0, expected_stderr=None, stdout_contains=False):
+def check(binary, arguments, expected, *, expected_code=0, expected_stderr=None, stdout_contains=False, env=None):
     print(f"Running {arguments!r}", flush=True)
     with TemporaryFile() as output, TemporaryFile() as diagnostics:
         try:
@@ -19,6 +20,7 @@ def check(binary, arguments, expected, *, expected_code=0, expected_stderr=None,
                 stdout=output,
                 stderr=diagnostics,
                 timeout=100,
+                env=env,
             )
         finally:
             output.seek(0)
@@ -34,16 +36,28 @@ def check(binary, arguments, expected, *, expected_code=0, expected_stderr=None,
             assert stdout.strip() == expected, (stdout, stderr)
         if expected_stderr is not None:
             assert expected_stderr in stderr, stderr
+        return stderr
 
 
 if __name__ == "__main__":
     binary = Path(sys.argv[1]).resolve(strict=True)
-    check(
+    auto = dict(os.environ, ASSISTANT_SANDBOX_QEMU_ACCELERATOR="auto")
+    diagnostics = check(
         binary,
         ["--debug", "-c", "sleep 1; uname -m; printf stderr-ok >&2; exit 7", "--memory", "768m"],
         b"x86_64",
         expected_code=7,
         expected_stderr=b"stderr-ok",
+        env=auto,
+    )
+    assert (
+        b"using WHPX hardware acceleration" in diagnostics
+        or (b"TCG software emulation" in diagnostics and b"WHPX unavailable:" in diagnostics)
+    ), diagnostics
+    check(
+        binary, ["-c", "printf tcg-ok", "--memory", "768m"], b"tcg-ok",
+        expected_stderr=b"TCG software emulation",
+        env=dict(os.environ, ASSISTANT_SANDBOX_QEMU_ACCELERATOR="tcg"),
     )
     check(binary, ["exec", "--memory", "768m", "printf sdk-ok"], b"sdk-ok")
     check(binary, ["nano", "-c", "echo nano-ok > test; cat test"], b"nano-ok")

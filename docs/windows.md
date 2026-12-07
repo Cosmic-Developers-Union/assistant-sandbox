@@ -1,6 +1,12 @@
 # 在 Windows x64 安装、使用和升级 Assistant Sandbox
 
-Assistant Sandbox Windows x64 版分为 CLI 和客体镜像包。镜像包含 QEMU TCG、Linux 内核和 Debian 13。普通 Windows 用户可以从 PowerShell 启动 Bash、运行脚本或打开浏览器桌面。运行发行版无需开启 WSL、Hyper-V 或 Docker。
+Assistant Sandbox Windows x64 版分为 CLI 和客体镜像包。镜像包含 QEMU（WHPX / TCG）、Linux 内核和 Debian 13。普通 Windows 用户可以从 PowerShell 启动 Bash、运行脚本或打开浏览器桌面。运行发行版无需开启 WSL、Hyper-V 或 Docker。
+
+## 硬件加速
+
+默认优先使用 WHPX。Windows 的「Windows 虚拟机监控程序平台」和 CPU 虚拟化可用时，WHPX 让客体代码使用硬件虚拟化。WHPX 无法初始化时，QEMU 会自动使用 TCG 软件模拟，CLI 会在标准错误输出中显示回退原因。用 `assistant-sandbox doctor --debug` 查看 QEMU 加速器诊断。[QEMU WHPX 指南](https://www.qemu.org/docs/master/system/whpx.html)
+
+设置当前 PowerShell 会话的 `$env:ASSISTANT_SANDBOX_QEMU_ACCELERATOR = 'tcg'` 可强制使用 TCG，设为 `'whpx'` 可要求硬件加速。清除变量或设为 `'auto'` 可恢复自动选择。
 
 ## 安装到当前用户
 

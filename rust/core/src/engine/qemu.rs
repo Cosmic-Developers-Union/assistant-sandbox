@@ -17,6 +17,36 @@ use crate::{
 };
 
 const BOOT_TIMEOUT: Duration = Duration::from_secs(45);
+const ACCELERATOR_ENV: &str = "ASSISTANT_SANDBOX_QEMU_ACCELERATOR";
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Accelerator {
+    PreferWhpx,
+    Whpx,
+    Tcg,
+}
+
+impl Accelerator {
+    fn select(value: &str, windows: bool) -> io::Result<Self> {
+        match value {
+            "" | "auto" if windows => Ok(Self::PreferWhpx),
+            "" | "auto" | "tcg" => Ok(Self::Tcg),
+            "whpx" if windows => Ok(Self::Whpx),
+            "whpx" => Err(invalid("the WHPX accelerator is only available on Windows")),
+            _ => Err(invalid(format!(
+                "{ACCELERATOR_ENV} must be auto, whpx, or tcg"
+            ))),
+        }
+    }
+
+    fn machine(self) -> &'static str {
+        match self {
+            Self::PreferWhpx => "q35,accel=whpx:tcg",
+            Self::Whpx => "q35,accel=whpx",
+            Self::Tcg => "q35,accel=tcg",
+        }
+    }
+}
 
 pub(super) fn run(
     assets: &Assets,
@@ -31,7 +61,12 @@ pub(super) fn run(
         diagnostics,
         stop,
     } = console;
+    let accelerator = Accelerator::select(
+        &std::env::var(ACCELERATOR_ENV).unwrap_or_default(),
+        cfg!(windows),
+    )?;
     let mut host_diagnostics = diagnostics.try_clone()?;
+    let startup_diagnostics = diagnostics.try_clone()?;
     let started = Instant::now();
     let mut trace = |message: &str| {
         if launch.debug {
@@ -102,7 +137,7 @@ pub(super) fn run(
         .current_dir(path)
         .args([
             "-machine",
-            "q35,accel=tcg",
+            accelerator.machine(),
             "-cpu",
             "max",
             "-m",
@@ -157,7 +192,8 @@ pub(super) fn run(
     let mut child = Machine::spawn(command)?;
     trace("QEMU started");
     let qemu_log = child.0.stderr.take().unwrap();
-    let qemu_log = thread::spawn(move || collect_log(qemu_log));
+    let qemu_log =
+        thread::spawn(move || qemu_diagnostics(qemu_log, startup_diagnostics, accelerator));
     let mut kernel_log_worker = None;
     let result = (|| {
         let until = Instant::now() + BOOT_TIMEOUT;
@@ -248,7 +284,10 @@ pub(super) fn run(
     })();
     child.stop();
     trace("collecting QEMU diagnostics");
-    let qemu_log = qemu_log.join().unwrap_or_default();
+    let (qemu_log, fell_back) = qemu_log.join().unwrap_or_default();
+    if result.is_ok() && launch.debug && accelerator != Accelerator::Tcg && !fell_back {
+        trace("using WHPX hardware acceleration");
+    }
     let kernel_log =
         kernel_log_worker.map_or_else(Vec::new, |worker| worker.join().unwrap_or_default());
     if launch.debug || result.is_err() {
@@ -265,6 +304,112 @@ pub(super) fn run(
         }
     }
     result
+}
+
+fn qemu_diagnostics(
+    reader: impl Read,
+    mut diagnostics: impl Write,
+    accelerator: Accelerator,
+) -> (Vec<u8>, bool) {
+    const TCG_WARNING: &str =
+        "warning: QEMU is using TCG software emulation; CPU-intensive workloads may be slower.";
+    if accelerator == Accelerator::Tcg {
+        let _ = writeln!(diagnostics, "{TCG_WARNING}");
+    }
+
+    let mut reader = BufReader::new(reader);
+    let mut line = Vec::new();
+    let mut log = Vec::new();
+    let mut whpx_error = None;
+    let mut fell_back = false;
+    // QEMU chooses the fallback before starting the guest. Surface that choice
+    // immediately, including for sessions that stay open indefinitely.
+    while reader
+        .by_ref()
+        .take(8192)
+        .read_until(b'\n', &mut line)
+        .is_ok()
+        && !line.is_empty()
+    {
+        if accelerator == Accelerator::PreferWhpx && !fell_back {
+            let text = String::from_utf8_lossy(&line);
+            let text = text.trim();
+            if let Some((_, reason)) = text.split_once("WHPX: ") {
+                whpx_error = Some(reason.to_owned());
+            } else if whpx_error.is_none()
+                && (text.ends_with("invalid accelerator whpx")
+                    || text.contains("failed to initialize whpx:"))
+            {
+                whpx_error = Some(text.to_owned());
+            }
+            if text.ends_with("falling back to tcg") {
+                fell_back = true;
+                let reason = whpx_error.as_deref().unwrap_or("initialization failed");
+                let _ = writeln!(diagnostics, "{TCG_WARNING} WHPX unavailable: {reason}");
+            }
+        }
+        log.extend_from_slice(&line);
+        if log.len() > 64 << 10 {
+            log.drain(..log.len() - (64 << 10));
+        }
+        line.clear();
+    }
+    (log, fell_back)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prefers_whpx_only_on_windows() {
+        assert_eq!(
+            Accelerator::select("", true).unwrap().machine(),
+            "q35,accel=whpx:tcg"
+        );
+        assert_eq!(
+            Accelerator::select("auto", false).unwrap(),
+            Accelerator::Tcg
+        );
+        assert_eq!(Accelerator::select("tcg", true).unwrap(), Accelerator::Tcg);
+        assert_eq!(
+            Accelerator::select("whpx", true).unwrap(),
+            Accelerator::Whpx
+        );
+        assert!(Accelerator::select("whpx", false).is_err());
+        assert!(Accelerator::select("other", true).is_err());
+    }
+
+    #[test]
+    fn warns_once_and_preserves_the_whpx_failure_reason() {
+        let log = b"qemu: WHPX: No accelerator found\r\nqemu: failed to initialize whpx: No space left on device\r\nqemu: falling back to tcg\r\nqemu: falling back to tcg\r\n";
+        let mut warnings = Vec::new();
+        let (captured, fell_back) =
+            qemu_diagnostics(&log[..], &mut warnings, Accelerator::PreferWhpx);
+        assert_eq!(captured, log);
+        assert!(fell_back);
+        let warnings = String::from_utf8(warnings).unwrap();
+        assert_eq!(warnings.matches("TCG software emulation").count(), 1);
+        assert!(warnings.contains("WHPX unavailable: No accelerator found"));
+    }
+
+    #[test]
+    fn warns_when_tcg_is_selected_without_whpx() {
+        let log = b"other QEMU diagnostic\n";
+        let mut warnings = Vec::new();
+        let (_, fell_back) = qemu_diagnostics(&log[..], &mut warnings, Accelerator::Tcg);
+        assert!(!fell_back);
+        assert!(
+            String::from_utf8(warnings)
+                .unwrap()
+                .contains("TCG software emulation")
+        );
+
+        let mut warnings = Vec::new();
+        let (_, fell_back) = qemu_diagnostics(&log[..], &mut warnings, Accelerator::PreferWhpx);
+        assert!(!fell_back);
+        assert!(warnings.is_empty());
+    }
 }
 
 fn token() -> io::Result<String> {

@@ -7,7 +7,7 @@
 | `assistant-sandbox-cli-linux-amd64` | Linux CLI 和宿主运行时 |
 | `assistant-sandbox-cli-windows-amd64.exe` | Windows CLI 和宿主运行时 |
 | `assistant-sandbox-core-linux-amd64.bundle` | Debian 13、UML 和 QEMU 客体内核、客体代理和 QCOW2 模板 |
-| `assistant-sandbox-core-windows-amd64.bundle` | Windows CLI 和 SDK 共用的 Debian 13 客体包，含内嵌 QEMU TCG |
+| `assistant-sandbox-core-windows-amd64.bundle` | Windows CLI 和 SDK 共用的 Debian 13 客体包，含内嵌 QEMU（WHPX / TCG） |
 | `assistant-sandbox-go-linux-amd64.tar.gz` | Go SDK 的 Rust 静态库 |
 | `assistant_sandbox-*.whl`、`assistant-sandbox-*.tgz` | Linux amd64 Python 和 TypeScript SDK |
 | `SBOM.txt` | Go 和 Rust 构建依赖 |

@@ -34,7 +34,7 @@
 | x86-64 用户态内核 | `rust/core` | 在私有临时目录启动随构建分发的 UML 内核，以独立控制台和控制套接字桥接输入和输出。内核配置关闭宿主文件系统及联网驱动 |
 | 并发命令与 SDK | `sdk/go`、`sdk/python`、`sdk/typescript`、`rust/guest-agent` | SDK 绑定在宿主进程内调用 Rust 核心。Rust 使用调用方提供的镜像启动客体并持有会话。客体代理管理 Bash 和进程组 |
 | Go SDK 示例 | `sdk/go/examples/shell/main.go` | 从命令行读取客体镜像路径，并打印 SDK 返回的命令输出 |
-| x86-64 QEMU TCG | `rust/core/src/engine/qemu.rs` | 以当前用户启动 QEMU，关闭客体网卡，使用回环字符通道传递客体输入、输出和受限 APT 请求。Windows 用 Job Object 管理子进程生命周期 |
+| x86-64 QEMU | `rust/core/src/engine/qemu.rs` | 以当前用户启动 QEMU，关闭客体网卡，使用回环字符通道传递客体输入、输出和受限 APT 请求。Windows 用 Job Object 管理子进程生命周期 |
 | MCP 工具执行 | `cmd/assistant-sandbox/mcp.go`、`internal/mcpserver` | 通过 stdio 接收标准 MCP 工具调用。宿主启动参数授权共享目录、持久盘和桌面，由 SDK 管理客体会话 |
 | QCOW2 持久化 | `rust/core/src/engine/uml/block.rs`、`rust/core/src/engine/uml/migration.rs` | 在授权路径上锁定原文件并同步块写入。旧快照在客体完成导入后才替换 |
 | amd64 工作区 | `rust/core/src/workspace/linux.rs` | 从授权目录句柄解析 9P 路径。只打开普通文件和目录 |

@@ -8,7 +8,7 @@ Assistant Sandbox 在 Windows x64 和 Linux x86-64 上启动独立的 Debian 13 
 
 | 宿主平台 | CLI | 客体镜像包 |
 | --- | --- | --- |
-| Windows x64（amd64） | `assistant-sandbox-cli-windows-amd64.exe` | `assistant-sandbox-core-windows-amd64.bundle`，含 QEMU TCG |
+| Windows x64（amd64） | `assistant-sandbox-cli-windows-amd64.exe` | `assistant-sandbox-core-windows-amd64.bundle`，含 QEMU（WHPX / TCG） |
 | Linux x86-64（amd64） | `assistant-sandbox-cli-linux-amd64` | `assistant-sandbox-core-linux-amd64.bundle`，含 UML 内核 |
 
 [完整安装指南](docs/installation.md) · [下载便携版](https://github.com/Cosmic-Developers-Union/assistant-sandbox/releases/latest) · [平台矩阵](docs/release/platform-matrix.md)
@@ -126,7 +126,7 @@ Linux x86-64 需要 Go、Rust、C 工具链、Zig、Python 3、Make 和 Docker�
 
 ### Windows 上需要 WSL、Hyper-V、Docker 或管理员权限吗？
 
-运行 Windows x64 发行版无需 WSL、Hyper-V、Docker 或管理员权限。发行版通过内嵌的 QEMU TCG 运行 Debian 13。Docker 用于从源码构建客体镜像。
+运行 Windows x64 发行版无需 WSL、Hyper-V、Docker 或管理员权限。发行版通过内嵌的 QEMU 运行 Debian 13，优先使用 WHPX 硬件加速，无法初始化时回退到 TCG 并显示警告。Docker 用于从源码构建客体镜像。
 
 ### 怎样保留项目文件和用 APT 安装的软件？
 

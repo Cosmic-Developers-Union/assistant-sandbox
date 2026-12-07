@@ -1,6 +1,6 @@
 {
   "name": "assistant-sandbox",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "description": "Node.js SDK for the Assistant Sandbox Rust runtime",
   "license": "PolyForm-Noncommercial-1.0.0",
   "repository": {

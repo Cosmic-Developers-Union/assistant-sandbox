@@ -6,7 +6,7 @@
 |---|---|---|
 | Linux amd64 | amd64 | Rust 核心通过镜像包内的 UML 运行，CLI 与三个 SDK 有真实客体验收 |
 | Linux arm64 | arm64 | 待实现执行后端，CI 检查 Nano 交叉构建 |
-| Windows | amd64、arm64 | amd64 使用镜像包内的 QEMU TCG，支持共享工作区、QCOW2、MCP 和 noVNC。Windows arm64 后端待实现 |
+| Windows | amd64、arm64 | amd64 使用镜像包内的 QEMU，优先 WHPX，回退 TCG，支持共享工作区、QCOW2、MCP 和 noVNC。Windows arm64 后端待实现 |
 | macOS | amd64、arm64 | 待实现执行后端，CI 检查 Nano 的 amd64 和 arm64 交叉构建 |
 | Android | amd64、arm64 | 待实现执行后端，CI 检查 Nano 的 arm64 交叉构建 |
 
