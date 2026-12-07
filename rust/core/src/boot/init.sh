@@ -11,7 +11,7 @@ fi
 /bin/busybox mkdir -m 0700 /root/run/assistant-sandbox
 /bin/busybox cp /assistant-session /root/run/assistant-sandbox/session
 /bin/busybox cp /bin/busybox /root/run/assistant-sandbox/busybox
-/bin/busybox cp /assistant-agent /root/run/assistant-sandbox/agent
+/bin/busybox cp "$agent" /root/run/assistant-sandbox/agent
 /bin/busybox mkdir -p /root/run/terminfo/x
 /bin/busybox cp /xterm-ghostty /root/run/terminfo/x/xterm-ghostty
 export TERMINFO_DIRS=/run/terminfo:

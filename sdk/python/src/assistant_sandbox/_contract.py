@@ -37,3 +37,4 @@ class Options:
     shell: Shell | None = None
     system: str | None = None
     term: str | None = None
+    update_layer: str | None = None

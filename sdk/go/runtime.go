@@ -27,7 +27,8 @@ import (
 
 // Runtime identifies a verified sandbox image bundle. The CLI includes one.
 type Runtime struct {
-	Bundle string
+	Bundle      string
+	UpdateLayer string
 }
 
 type console struct{ handle *C.AsbConsole }
@@ -111,6 +112,9 @@ func (r Runtime) Run(ctx context.Context, options Options, stdin io.Reader, stdo
 	}
 	if options.Mode == "" {
 		options.Mode = ModeCommand
+	}
+	if options.UpdateLayer == "" {
+		options.UpdateLayer = r.UpdateLayer
 	}
 	var handle *C.AsbConsole
 	if err := launchConfig(r.Bundle, options, func(bundle, config *C.char) C.AsbError {

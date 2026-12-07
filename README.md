@@ -43,7 +43,7 @@ curl -fsSL https://github.com/Cosmic-Developers-Union/assistant-sandbox/releases
 
 通过独立安装器安装后，用 `assistant-sandbox self update` 升级。安装和升级只下载 CLI 及校验清单。CLI 按 SHA-256 复用已有镜像，镜像变化时会在下次使用沙箱时下载。[升级、版本固定和卸载](docs/installation.md)
 
-用 `assistant-sandbox images pull` 提前下载镜像，用 `assistant-sandbox images list` 查看缓存。[镜像管理和离线使用](docs/installation.md#管理客体镜像)
+用 `assistant-sandbox images update` 从签名 APT 源更新 Debian 客体软件层。继续使用已有的基础镜像时，只下载必要的包和索引。用 `assistant-sandbox images pull` 提前下载基础镜像，用 `assistant-sandbox images list` 查看缓存。[镜像管理和离线使用](docs/installation.md#管理客体镜像)
 
 ## 用 Bash 运行命令和开发工具
 

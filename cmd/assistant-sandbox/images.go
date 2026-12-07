@@ -4,7 +4,6 @@ package main
 
 import (
 	"context"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -19,6 +18,7 @@ import (
 func newImagesCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "images", Short: "Manage cached sandbox images"}
 	cmd.AddCommand(
+		newImageUpdateCommand(),
 		&cobra.Command{
 			Use: "list", Aliases: []string{"ls"}, Short: "List cached images", Args: cobra.NoArgs,
 			RunE: func(cmd *cobra.Command, _ []string) error {
@@ -52,7 +52,7 @@ func newImagesCommand() *cobra.Command {
 			Use: "rm SHA256", Short: "Remove a cached image by SHA-256", Args: cobra.ExactArgs(1),
 			RunE: func(cmd *cobra.Command, args []string) error {
 				digest := strings.ToLower(args[0])
-				if !validImageDigest(digest) {
+				if !validSHA256(digest) {
 					return errors.New("provide the full SHA-256 shown by images list")
 				}
 				dirs, err := imageCacheDirs()
@@ -78,14 +78,6 @@ func imageCacheDirs() ([]string, error) {
 	return []string{cache, legacyBundleDir(filepath.Dir(executable))}, nil
 }
 
-func validImageDigest(digest string) bool {
-	if len(digest) != 64 {
-		return false
-	}
-	_, err := hex.DecodeString(digest)
-	return err == nil
-}
-
 func listImages(output io.Writer, directories []string) error {
 	table := tabwriter.NewWriter(output, 0, 4, 2, ' ', 0)
 	_, _ = fmt.Fprintln(table, "SHA256\tSIZE\tDEFAULT\tPATH")
@@ -99,7 +91,7 @@ func listImages(output io.Writer, directories []string) error {
 		}
 		for _, entry := range entries {
 			digest, ok := strings.CutSuffix(entry.Name(), ".bundle")
-			if !ok || !validImageDigest(digest) || !entry.Type().IsRegular() {
+			if !ok || !validSHA256(digest) || !entry.Type().IsRegular() {
 				continue
 			}
 			info, err := entry.Info()
@@ -143,7 +135,7 @@ func removeCachedBundle(ctx context.Context, path string) (bool, error) {
 	} else if err != nil {
 		return false, err
 	}
-	unlock, err := lockBundle(ctx, path)
+	unlock, err := lockFile(ctx, path+".lock")
 	if err != nil {
 		return false, err
 	}

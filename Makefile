@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
+APT_RELEASE_LDFLAGS = -X main.guestAPTSrc=$(GUEST_APT_REPOSITORY) -X main.guestAPTKey=$(GUEST_APT_PUBLIC_KEY_BASE64)
+
 PREFIX ?= $(HOME)/.local
 SDK_VERSION := $(shell sed -n 's/^version = "\([^"]*\)"$$/\1/p' rust/Cargo.toml)
 VERSION ?= $(shell git describe --tags --dirty --match "v$(SDK_VERSION)" 2>/dev/null || \
@@ -83,7 +85,7 @@ linux-cli: native-go-musl
 	@set -e; digest=$$(sha256sum < "$(LINUX_BUNDLE)"); digest=$${digest%% *}; \
 		output=$$(mktemp "$(LINUX_CLI).tmp.XXXXXX"); trap 'rm -f "$$output"' EXIT; \
 		CGO_ENABLED=1 GOOS=linux GOARCH=amd64 CC="$(LINUX_MUSL_CC)" go build -trimpath -tags netgo,osusergo,asb_musl \
-		-ldflags "-linkmode external -extldflags -static -X main.version=$(VERSION) -X main.bundleDigest=$$digest" \
+		-ldflags "-linkmode external -extldflags -static -X main.version=$(VERSION) -X main.bundleDigest=$$digest $(APT_RELEASE_LDFLAGS)" \
 		-o "$$output" ./cmd/assistant-sandbox; \
 		chmod 0755 "$$output"; mv -f "$$output" "$(LINUX_CLI)"; \
 		printf 'Built %s\n' "$(LINUX_CLI)"
@@ -109,7 +111,7 @@ windows-cli: windows-native
 	@set -e; digest=$$(sha256sum < "$(WINDOWS_BUNDLE)"); digest=$${digest%% *}; \
 		stage=$$(mktemp -d "$(dir $(WINDOWS_CLI)).windows.XXXXXX"); trap 'rm -rf "$$stage"' EXIT; \
 		CGO_ENABLED=1 GOOS=windows GOARCH=amd64 CC="$(WINDOWS_CC)" go build -trimpath \
-		-ldflags "-linkmode external -extldflags -static -X main.version=$(VERSION) -X main.bundleDigest=$$digest" \
+		-ldflags "-linkmode external -extldflags -static -X main.version=$(VERSION) -X main.bundleDigest=$$digest $(APT_RELEASE_LDFLAGS)" \
 		-o "$$stage/assistant-sandbox.exe" ./cmd/assistant-sandbox; \
 		mv -f "$$stage/assistant-sandbox.exe" "$(WINDOWS_CLI)"
 

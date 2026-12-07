@@ -24,7 +24,7 @@ pub use session::{Desktop, ExecOptions, Execution, Sandbox, ShellSession, Vnc};
 fn prepare(launch: &mut Launch) -> io::Result<u32> {
     let memory = launch.memory_mib.unwrap_or(4096);
     if !(256..=16_384).contains(&memory)
-        || launch.mounts.len() > 14
+        || launch.mounts.len() + usize::from(launch.update_layer.is_some()) > 14
         || launch.script.len() > 64 << 10
         || launch.script.contains('\0')
         || launch.term.len() > 256
@@ -76,6 +76,7 @@ fn prepare(launch: &mut Launch) -> io::Result<u32> {
         .system
         .iter_mut()
         .chain(launch.mounts.iter_mut().map(|mount| &mut mount.image))
+        .chain(launch.update_layer.iter_mut())
     {
         *disk = disk_path(disk)?;
         if let Some(workspace) = &launch.directory
@@ -83,6 +84,12 @@ fn prepare(launch: &mut Launch) -> io::Result<u32> {
         {
             return Err(invalid("disk image must be outside the shared workspace"));
         }
+    }
+    if let Some(layer) = &launch.update_layer
+        && (launch.system.as_ref() == Some(layer)
+            || launch.mounts.iter().any(|mount| &mount.image == layer))
+    {
+        return Err(invalid("the update layer cannot also be a writable disk"));
     }
     Ok(memory)
 }

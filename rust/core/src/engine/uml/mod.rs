@@ -55,6 +55,9 @@ pub(super) fn run(
             disks.push(image);
         }
     }
+    if let Some(layer) = &launch.update_layer {
+        disks.push(Disk::updates(layer)?);
+    }
 
     let work = tempfile::Builder::new()
         .prefix("assistant-uml-")

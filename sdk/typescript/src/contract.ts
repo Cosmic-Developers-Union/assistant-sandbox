@@ -30,4 +30,5 @@ export interface Options {
   shell?: Shell;
   system?: string;
   term?: string;
+  update_layer?: string;
 }

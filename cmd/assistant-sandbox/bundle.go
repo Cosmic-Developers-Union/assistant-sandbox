@@ -25,10 +25,28 @@ import (
 // Split release builds set this to the SHA-256 of their default guest bundle.
 var bundleDigest string
 
+const releaseRepositoryMarker = ".assistant-sandbox-release-repository"
+
 var releaseRepository = regexp.MustCompile(`^[a-zA-Z0-9-]+/[a-zA-Z0-9_.-]+$`)
 var releaseTag = regexp.MustCompile(`^v[0-9][a-zA-Z0-9.+-]*$`)
 
 func cliRuntime(ctx context.Context, stderr io.Writer) (sandbox.Runtime, error) {
+	r, err := baseCLIRuntime(ctx, stderr)
+	if err != nil {
+		return r, err
+	}
+	directory, err := imageUpdateDir(r.Bundle)
+	if err != nil {
+		return r, err
+	}
+	current, err := readImageUpdate(directory)
+	if current.Disk != "" {
+		r.UpdateLayer = filepath.Join(directory, current.Disk)
+	}
+	return r, err
+}
+
+func baseCLIRuntime(ctx context.Context, stderr io.Writer) (sandbox.Runtime, error) {
 	if bundle := os.Getenv("ASSISTANT_SANDBOX_BUNDLE"); bundle != "" {
 		return sandbox.Runtime{Bundle: bundle}, nil
 	}
@@ -114,13 +132,29 @@ func regularBundle(path string) (bool, error) {
 	return err == nil && info.Mode().IsRegular(), err
 }
 
+func validSHA256(digest string) bool {
+	if len(digest) != sha256.Size*2 {
+		return false
+	}
+	_, err := hex.DecodeString(digest)
+	return err == nil
+}
+
 func bundleReleaseURL(directory, tag, asset string) (string, error) {
 	if !releaseTag.MatchString(tag) {
 		return "", fmt.Errorf("build %q has no GitHub release tag", tag)
 	}
+	repository, err := releaseRepositoryFor(directory)
+	if err != nil {
+		return "", err
+	}
+	return releaseDownloadURL(repository, tag) + "/" + asset, nil
+}
+
+func releaseRepositoryFor(directory string) (string, error) {
 	repository := os.Getenv("ASSISTANT_SANDBOX_RELEASE_REPOSITORY")
 	if repository == "" {
-		path := filepath.Join(directory, ".assistant-sandbox-release-repository")
+		path := filepath.Join(directory, releaseRepositoryMarker)
 		origin, err := os.ReadFile(path) //nolint:gosec // Installer metadata beside the running executable.
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return "", err
@@ -133,7 +167,15 @@ func bundleReleaseURL(directory, tag, asset string) (string, error) {
 	if !releaseRepository.MatchString(repository) {
 		return "", errors.New("expected a GitHub release repository as OWNER/REPO")
 	}
-	return "https://github.com/" + repository + "/releases/download/" + url.PathEscape(tag) + "/" + asset, nil
+	return repository, nil
+}
+
+func releaseDownloadURL(repository, tag string) string {
+	base := "https://github.com/" + repository + "/releases/"
+	if tag == "" {
+		return base + "latest/download"
+	}
+	return base + "download/" + url.PathEscape(tag)
 }
 
 func ensureGuestBundle(ctx context.Context, source, digest, destination string, stderr io.Writer) error {
@@ -143,7 +185,7 @@ func ensureGuestBundle(ctx context.Context, source, digest, destination string, 
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
-	unlock, err := lockBundle(ctx, destination)
+	unlock, err := lockFile(ctx, destination+".lock")
 	if err != nil {
 		return err
 	}
@@ -152,43 +194,53 @@ func ensureGuestBundle(ctx context.Context, source, digest, destination string, 
 		return err
 	}
 
-	_, _ = fmt.Fprintf(stderr, "Downloading guest bundle from %s\n", source)
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, source, nil)
-	if err != nil {
-		return err
-	}
-	response, err := http.DefaultClient.Do(request)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = response.Body.Close() }()
-	if response.StatusCode != http.StatusOK {
-		return fmt.Errorf("bundle download returned HTTP %s", response.Status)
-	}
 	file, err := os.CreateTemp(directory, ".download-*")
 	if err != nil {
 		return err
 	}
-	defer func() { _ = os.Remove(file.Name()) }()
+	defer func() {
+		_ = file.Close()
+		_ = os.Remove(file.Name())
+	}()
 	hash := sha256.New()
-	progress := bundleProgress{output: stderr, total: response.ContentLength, lastUpdate: time.Now()}
-	_, copyErr := io.Copy(io.MultiWriter(file, hash, &progress), response.Body)
-	closeErr := file.Close()
-	if err := errors.Join(copyErr, closeErr); err != nil {
+	writer := io.MultiWriter(file, hash)
+	size, err := downloadFullBundle(ctx, source, writer, stderr)
+	if err != nil {
 		return err
 	}
 	if hex.EncodeToString(hash.Sum(nil)) != digest {
 		return errors.New("downloaded bundle failed SHA-256 verification")
 	}
+	if err := errors.Join(file.Sync(), file.Close(), ctx.Err()); err != nil {
+		return err
+	}
 	if err := os.Rename(file.Name(), destination); err != nil {
 		return err
 	}
-	_, _ = fmt.Fprintf(stderr, "Guest bundle ready (%.1f MiB).\n", float64(progress.received)/(1<<20))
+	_, _ = fmt.Fprintf(stderr, "Guest bundle ready (%.1f MiB).\n", float64(size)/(1<<20))
 	return nil
 }
 
-func lockBundle(ctx context.Context, path string) (func(), error) {
-	lock := flock.New(path+".lock", flock.SetPermissions(0o600))
+func downloadFullBundle(ctx context.Context, source string, writer, stderr io.Writer) (int64, error) {
+	_, _ = fmt.Fprintf(stderr, "Downloading guest bundle from %s\n", source)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, source, nil)
+	if err != nil {
+		return 0, err
+	}
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode != http.StatusOK {
+		return 0, fmt.Errorf("bundle download returned HTTP %s", response.Status)
+	}
+	progress := downloadProgress{output: stderr, label: "Guest bundle", total: response.ContentLength, lastUpdate: time.Now()}
+	return io.Copy(io.MultiWriter(writer, &progress), response.Body)
+}
+
+func lockFile(ctx context.Context, path string) (func(), error) {
+	lock := flock.New(path, flock.SetPermissions(0o600))
 	unlock := func() { _ = lock.Close() }
 	if _, err := lock.TryLockContext(ctx, 250*time.Millisecond); err != nil {
 		unlock()
@@ -197,21 +249,22 @@ func lockBundle(ctx context.Context, path string) (func(), error) {
 	return unlock, nil
 }
 
-type bundleProgress struct {
+type downloadProgress struct {
 	output          io.Writer
+	label           string
 	total, received int64
 	lastUpdate      time.Time
 }
 
-func (p *bundleProgress) Write(data []byte) (int, error) {
+func (p *downloadProgress) Write(data []byte) (int, error) {
 	p.received += int64(len(data))
 	if time.Since(p.lastUpdate) >= time.Second {
 		p.lastUpdate = time.Now()
 		if p.total > 0 {
-			_, _ = fmt.Fprintf(p.output, "Guest bundle: %.1f / %.1f MiB (%.0f%%)\n",
+			_, _ = fmt.Fprintf(p.output, "%s: %.1f / %.1f MiB (%.0f%%)\n", p.label,
 				float64(p.received)/(1<<20), float64(p.total)/(1<<20), 100*float64(p.received)/float64(p.total))
 		} else {
-			_, _ = fmt.Fprintf(p.output, "Guest bundle: %.1f MiB downloaded\n", float64(p.received)/(1<<20))
+			_, _ = fmt.Fprintf(p.output, "%s: %.1f MiB downloaded\n", p.label, float64(p.received)/(1<<20))
 		}
 	}
 	return len(data), nil

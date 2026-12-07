@@ -188,6 +188,10 @@ pub(super) fn run(
     for (index, disk) in disks.iter().enumerate() {
         attach_disk(&mut command, disk, index, index == 0);
     }
+    if let Some(layer) = &launch.update_layer {
+        validate_disk(layer)?;
+        attach_disk(&mut command, layer, disks.len(), true);
+    }
     trace("starting QEMU");
     let mut child = Machine::spawn(command)?;
     trace("QEMU started");
@@ -500,6 +504,10 @@ fn prepare_disk(path: &Path, seed: &[u8]) -> io::Result<()> {
             return Err(error.error);
         }
     }
+    validate_disk(path)
+}
+
+fn validate_disk(path: &Path) -> io::Result<()> {
     let metadata = fs::symlink_metadata(path)?;
     if !metadata.is_file() {
         return Err(invalid("expected a regular QCOW2 disk"));

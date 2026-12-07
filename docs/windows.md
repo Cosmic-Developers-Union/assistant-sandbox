@@ -49,8 +49,10 @@ assistant-sandbox --dir "$($PWD.Path)" --disk "$systemDisk"
 ## 更新或升级 Windows CLI
 
 1. 在 Bash 中执行 `exit`，关闭正在运行的沙箱和桌面会话。
-2. 运行 `assistant-sandbox self update`，并等待安装器报告结果。安装和更新只下载 CLI 及校验清单。首次启动沙箱时，CLI 下载并校验所需镜像，后续使用相同 SHA-256 的本地缓存。
+2. 运行 `assistant-sandbox self update`，并等待命令完成。更新只下载 CLI 和校验清单。CLI 会复用 SHA-256 匹配的本地镜像。
 3. 运行 `assistant-sandbox --version` 和 `assistant-sandbox doctor`，然后用原来的 `--dir` 和 `--disk` 路径启动项目。
+
+客体软件通过 `assistant-sandbox images update` 更新。已有 Debian 基础镜像可以继续使用，APT 下载的软件包安装到共享的只读软件层。也要更新 Debian 软件和安全补丁时，加上 `--debian`。[客体镜像管理](installation.md#管理客体镜像)
 
 使用 `-Version` 可以固定到已发布标签。离线安装时，用 `-AssetDirectory` 指定包含 CLI 和 `SHA256SUMS` 的目录。运行沙箱时，将 `$env:ASSISTANT_SANDBOX_BUNDLE` 指向同一发行版的 Windows `.bundle`，或将镜像放到 CLI 旁。
 

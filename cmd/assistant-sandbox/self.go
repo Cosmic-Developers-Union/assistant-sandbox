@@ -3,75 +3,41 @@
 package main
 
 import (
-	"encoding/base64"
-	"encoding/binary"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
-	"unicode/utf16"
+	"time"
 
-	"github.com/Cosmic-Developers-Union/assistant-sandbox/internal/installer"
 	"github.com/spf13/cobra"
 )
 
 func newSelfCommand() *cobra.Command {
 	parent := &cobra.Command{Use: "self", Short: "Manage the standalone CLI"}
-	cmd := &cobra.Command{Use: "update", Short: "Update the standalone CLI", Args: cobra.NoArgs}
-	flags := cmd.Flags()
-	requested := flags.String("version", "", "install a specific GitHub release tag")
-	assets := flags.String("asset-dir", "", "use a local directory containing release assets and SHA256SUMS")
+	cmd := &cobra.Command{Use: "update", Aliases: []string{"upgrade"}, Short: "Update the standalone CLI", Args: cobra.NoArgs}
+	requested := cmd.Flags().String("version", "", "install a specific GitHub release tag")
+	assets := cmd.Flags().String("asset-dir", "", "use local release assets and SHA256SUMS")
 	cmd.MarkFlagsMutuallyExclusive("version", "asset-dir")
-	cmd.RunE = withExitCode(func(cmd *cobra.Command, args []string) (int, error) {
-		ctx := cmd.Context()
-		stdout, stderr := cmd.OutOrStdout(), cmd.ErrOrStderr()
-		installDir, err := standaloneInstallDir()
+	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
+		executable, err := standaloneExecutable()
 		if err != nil {
-			return 1, err
+			return err
 		}
-		if *assets != "" {
-			*assets, err = filepath.Abs(*assets)
-			if err != nil {
-				return 1, err
-			}
-		}
-		if runtime.GOOS == "windows" {
-			if err := startWindowsUpdate(installDir, *requested, *assets, stdout, stderr); err != nil {
-				return 1, err
-			}
-			_, _ = fmt.Fprintln(stdout, "The installer will replace the executable after this process exits. Wait for its result before reopening Assistant Sandbox.")
-			return 0, nil
-		}
-		scriptArgs := []string{"-s", "--"}
-		if *requested != "" {
-			scriptArgs = append(scriptArgs, "--version", *requested)
-		}
-		if *assets != "" {
-			scriptArgs = append(scriptArgs, "--asset-dir", *assets)
-		}
-		installerProcess := exec.CommandContext(ctx, "/bin/sh", scriptArgs...) //nolint:gosec // Fixed interpreter and bundled script, values are positional arguments.
-		installerProcess.Env = append(installerProcess.Environ(), "ASSISTANT_SANDBOX_INSTALL_DIR="+installDir, "ASSISTANT_SANDBOX_NO_MODIFY_PATH=1")
-		installerProcess.Stdin = strings.NewReader(installer.Linux)
-		installerProcess.Stdout, installerProcess.Stderr = stdout, stderr
-		if err := installerProcess.Run(); err != nil {
-			return 1, fmt.Errorf("self update: %w", err)
-		}
-		return 0, nil
-	})
+		return updateStandalone(cmd.Context(), executable, *requested, *assets, cmd.OutOrStdout(), cmd.ErrOrStderr())
+	}
 	parent.AddCommand(cmd)
 	return parent
 }
 
-func standaloneInstallDir() (string, error) {
-	executable, err := os.Executable()
-	if err != nil {
-		return "", err
-	}
-	executable, err = filepath.EvalSymlinks(executable)
+func standaloneExecutable() (string, error) {
+	executable, err := cliExecutable()
 	if err != nil {
 		return "", err
 	}
@@ -79,42 +45,186 @@ func standaloneInstallDir() (string, error) {
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
-	directory := filepath.Dir(executable)
-	marker, err := os.ReadFile(filepath.Join(directory, ".assistant-sandbox-install")) //nolint:gosec // Marker alongside the running executable.
+	marker, err := os.ReadFile(filepath.Join(filepath.Dir(executable), ".assistant-sandbox-install")) //nolint:gosec // Read the marker alongside the running CLI.
 	if err != nil || strings.TrimSpace(string(marker)) != "assistant-sandbox standalone v1" || filepath.Base(executable) != name {
 		return "", errors.New("self update requires a standalone installer-managed copy; rerun the installer, or update through your package manager or GitHub Releases")
 	}
-	return directory, nil
+	return executable, nil
 }
 
-func startWindowsUpdate(installDir, requested, assets string, stdout, stderr io.Writer) error {
-	systemRoot := os.Getenv("SystemRoot")
-	if !filepath.IsAbs(systemRoot) {
-		return errors.New("self update requires a valid Windows SystemRoot")
+func updateStandalone(ctx context.Context, executable, tag, assets string, stdout, stderr io.Writer) error {
+	directory := filepath.Dir(executable)
+	repository, err := releaseRepositoryFor(directory)
+	if err != nil {
+		return err
 	}
-	powershell := filepath.Join(systemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
-	// The installed executable remains locked until this process exits. The helper
-	// waits on this process handle before invoking the same installer as a fresh install.
-	script := fmt.Sprintf(`$ErrorActionPreference = 'Stop'
-$parent = Get-Process -Id %d -ErrorAction SilentlyContinue
-if ($parent -and -not $parent.WaitForExit(30000)) { throw 'Close Assistant Sandbox and rerun the installer.' }
-$options = @{}
-if ($env:ASB_UPDATE_VERSION) { $options.Version = $env:ASB_UPDATE_VERSION }
-if ($env:ASB_UPDATE_ASSETS) { $options.AssetDirectory = $env:ASB_UPDATE_ASSETS }
-& {
-%s
-} @options`, os.Getpid(), installer.Windows)
-	units := utf16.Encode([]rune(script))
-	encoded := make([]byte, 2*len(units))
-	for i, unit := range units {
-		binary.LittleEndian.PutUint16(encoded[2*i:], unit)
+	if tag != "" && !releaseTag.MatchString(tag) {
+		return fmt.Errorf("invalid release tag %q; expected a tag such as v0.4.3", tag)
 	}
-	cmd := exec.Command(powershell, "-NoProfile", "-NonInteractive", "-EncodedCommand", base64.StdEncoding.EncodeToString(encoded)) //nolint:gosec // Windows PowerShell runs only the embedded installer.
-	cmd.Env = append(cmd.Environ(), "ASSISTANT_SANDBOX_INSTALL_DIR="+installDir, "ASSISTANT_SANDBOX_NO_MODIFY_PATH=1",
-		"ASB_UPDATE_VERSION="+requested, "ASB_UPDATE_ASSETS="+assets)
-	cmd.Stdout, cmd.Stderr = stdout, stderr
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("start Windows update: %w", err)
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
+	defer cancel()
+	unlock, err := lockFile(ctx, filepath.Join(directory, ".assistant-sandbox-update.lock"))
+	if err != nil {
+		return fmt.Errorf("lock CLI installation: %w", err)
 	}
-	return cmd.Process.Release()
+	defer unlock()
+
+	release := updateAssets{directory: assets, baseURL: releaseDownloadURL(repository, tag), output: stderr}
+	manifest, _, err := release.open(ctx, "SHA256SUMS")
+	if err != nil {
+		return err
+	}
+	const maxManifestSize = 1 << 20
+	checksums, err := io.ReadAll(io.LimitReader(manifest, maxManifestSize+1))
+	_ = manifest.Close()
+	if err != nil {
+		return fmt.Errorf("read SHA256SUMS: %w", err)
+	}
+	if len(checksums) > maxManifestSize {
+		return errors.New("SHA256SUMS is too large")
+	}
+
+	asset := fmt.Sprintf("assistant-sandbox-cli-%s-%s", runtime.GOOS, runtime.GOARCH)
+	if runtime.GOOS == "windows" {
+		asset += ".exe"
+	}
+	digest, err := cliReleaseChecksum(string(checksums), asset)
+	if err != nil {
+		return err
+	}
+	if digest == "" {
+		asset = strings.Replace(asset, "-cli-", "-", 1)
+		digest, err = cliReleaseChecksum(string(checksums), asset)
+		if err != nil {
+			return err
+		}
+		if digest == "" {
+			return fmt.Errorf("SHA256SUMS has no entry for %s", asset)
+		}
+	}
+
+	current, err := os.Open(executable) //nolint:gosec // This is the running executable in its installation directory.
+	if err != nil {
+		return err
+	}
+	hash := sha256.New()
+	_, err = io.Copy(hash, current)
+	_ = current.Close()
+	if err != nil {
+		return fmt.Errorf("checksum of the installed CLI: %w", err)
+	}
+	if hex.EncodeToString(hash.Sum(nil)) == digest {
+		_, _ = fmt.Fprintln(stdout, "The selected version is already installed.")
+		return saveReleaseRepository(directory, repository)
+	}
+
+	if err := installUpdatedCLI(ctx, release, asset, digest, executable); err != nil {
+		return err
+	}
+	if err := saveReleaseRepository(directory, repository); err != nil {
+		return fmt.Errorf("CLI updated, but could not save the release repository: %w", err)
+	}
+	_, _ = fmt.Fprintf(stdout, "Updated %s\n", executable)
+	return nil
+}
+
+type updateAssets struct {
+	directory string
+	baseURL   string
+	output    io.Writer
+}
+
+func (a updateAssets) open(ctx context.Context, name string) (io.ReadCloser, int64, error) {
+	if a.directory != "" {
+		file, err := os.Open(filepath.Join(a.directory, name)) //nolint:gosec // Asset names are fixed by the release protocol.
+		if err != nil {
+			return nil, -1, fmt.Errorf("open release asset %s: %w", name, err)
+		}
+		return file, -1, nil
+	}
+	_, _ = fmt.Fprintf(a.output, "Downloading %s\n", name)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, a.baseURL+"/"+name, nil)
+	if err != nil {
+		return nil, -1, err
+	}
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		return nil, -1, fmt.Errorf("download %s: %w", name, err)
+	}
+	if response.StatusCode != http.StatusOK {
+		_ = response.Body.Close()
+		return nil, -1, fmt.Errorf("download %s: HTTP %s", name, response.Status)
+	}
+	return response.Body, response.ContentLength, nil
+}
+
+func cliReleaseChecksum(manifest, asset string) (string, error) {
+	digest := ""
+	for line := range strings.SplitSeq(manifest, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 || strings.TrimPrefix(fields[1], "*") != asset {
+			continue
+		}
+		if len(fields) != 2 || digest != "" || !validSHA256(fields[0]) {
+			return "", fmt.Errorf("SHA256SUMS must have one valid entry for %s", asset)
+		}
+		digest = strings.ToLower(fields[0])
+	}
+	return digest, nil
+}
+
+func installUpdatedCLI(ctx context.Context, release updateAssets, asset, digest, executable string) error {
+	source, total, err := release.open(ctx, asset)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = source.Close() }()
+	file, err := os.CreateTemp(filepath.Dir(executable), ".assistant-sandbox-download-*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(file.Name()) }()
+	hash := sha256.New()
+	const maxSize = 1 << 30 // Includes legacy releases with an embedded guest image.
+	reader := &io.LimitedReader{R: source, N: maxSize + 1}
+	writer := io.MultiWriter(file, hash)
+	if release.directory == "" {
+		progress := &downloadProgress{output: release.output, label: "CLI", total: total, lastUpdate: time.Now()}
+		writer = io.MultiWriter(writer, progress)
+	}
+	_, copyErr := io.Copy(writer, reader)
+	if copyErr == nil && reader.N == 0 {
+		copyErr = errors.New("CLI download exceeds 1 GiB")
+	}
+	if copyErr == nil && hex.EncodeToString(hash.Sum(nil)) != digest {
+		copyErr = fmt.Errorf("SHA-256 verification failed for %s", asset)
+	}
+	if copyErr == nil {
+		copyErr = errors.Join(file.Chmod(0o755), file.Sync())
+	}
+	if err := errors.Join(copyErr, file.Close(), ctx.Err()); err != nil {
+		return err
+	}
+	return replaceStandalone(file.Name(), executable)
+}
+
+func saveReleaseRepository(directory, repository string) error {
+	path := filepath.Join(directory, releaseRepositoryMarker)
+	current, err := os.ReadFile(path) //nolint:gosec // Read the installer metadata alongside the running CLI.
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if strings.TrimSpace(string(current)) == repository {
+		return nil
+	}
+	file, err := os.CreateTemp(directory, ".assistant-sandbox-source-*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(file.Name()) }()
+	_, writeErr := fmt.Fprintln(file, repository)
+	if err := errors.Join(writeErr, file.Close()); err != nil {
+		return err
+	}
+	return os.Rename(file.Name(), path)
 }

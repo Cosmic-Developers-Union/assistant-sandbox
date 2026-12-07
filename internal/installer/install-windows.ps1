@@ -114,6 +114,20 @@ function Get-ReleaseChecksum($Name, [switch]$Optional) {
     return $entries[0].Matches[0].Groups[1].Value.ToLowerInvariant()
 }
 
+function Get-ReleaseFileHash([string]$Path) {
+    $sha256 = [Security.Cryptography.SHA256]::Create()
+    try {
+        $stream = [IO.File]::OpenRead($Path)
+        try {
+            return [BitConverter]::ToString($sha256.ComputeHash($stream)).Replace('-', '').ToLowerInvariant()
+        } finally {
+            $stream.Dispose()
+        }
+    } finally {
+        $sha256.Dispose()
+    }
+}
+
 function Move-VerifiedReleaseAsset($Source, $Destination) {
     if (Test-Path -LiteralPath $Destination -PathType Leaf) {
         [IO.File]::Replace($Source, $Destination, [NullString]::Value)
@@ -161,13 +175,13 @@ try {
     }
 
     if ((Test-Path -LiteralPath $destination -PathType Leaf) -and
-        (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash -eq $expected) {
+        (Get-ReleaseFileHash $destination) -eq $expected) {
         Write-InstallLog 'The selected version is already installed.'
     } else {
         $download = Join-Path $stage $assetName
         Receive-ReleaseAsset $assetName $download
         Write-InstallLog "Verifying SHA-256 for $assetName"
-        if ((Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash -ne $expected) {
+        if ((Get-ReleaseFileHash $download) -ne $expected) {
             throw "SHA-256 verification failed for $assetName. Retry with files from the same release."
         }
         try {

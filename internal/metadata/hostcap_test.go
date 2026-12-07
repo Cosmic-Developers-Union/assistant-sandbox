@@ -21,9 +21,12 @@ var hostImportAllowlist = map[string]map[string]bool{
 		"cmd/assistant-nano/main.go":                 true,
 		"cmd/assistant-sandbox/exec.go":              true,
 		"cmd/assistant-sandbox/bundle.go":            true,
+		"cmd/assistant-sandbox/image_update.go":      true,
 		"cmd/assistant-sandbox/images.go":            true,
 		"cmd/assistant-sandbox/doctor.go":            true,
 		"cmd/assistant-sandbox/self.go":              true,
+		"cmd/assistant-sandbox/self_unix.go":         true,
+		"cmd/assistant-sandbox/self_windows.go":      true,
 		"cmd/assistant-sandbox/main.go":              true,
 		"cmd/assistant-sandbox/connect.go":           true,
 		"cmd/assistant-sandbox/pty.go":               true,
@@ -55,7 +58,6 @@ var hostImportAllowlist = map[string]map[string]bool{
 	"os/exec": {
 		"cmd/assistant-sandbox/desktop.go":             true,
 		"cmd/assistant-sandbox/doctor.go":              true,
-		"cmd/assistant-sandbox/self.go":                true,
 		"guest/hostroot/work/desktop.go":               true,
 		"guest/hostroot/work/shell.go":                 true,
 		"instance/native_probe_linux.go":               true,
@@ -119,7 +121,6 @@ var hostImportAllowlist = map[string]map[string]bool{
 
 var processLaunchAllowlist = map[string]bool{
 	"cmd/assistant-sandbox/desktop.go":       true,
-	"cmd/assistant-sandbox/self.go":          true,
 	"instance/native_probe_linux.go":         true,
 	"instance/native_linux_amd64.go":         true,
 	"instance/native_storage_linux_amd64.go": true,

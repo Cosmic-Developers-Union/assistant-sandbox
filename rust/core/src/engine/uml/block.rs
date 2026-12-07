@@ -59,6 +59,20 @@ impl Disk {
         )
     }
 
+    pub fn updates(path: &Path) -> io::Result<Self> {
+        let file = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path)?;
+        if !file.metadata()?.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "expected an update layer file",
+            ));
+        }
+        Self::open(Backing::File(file), true)
+    }
+
     pub fn persistent(path: &Path, template: &[u8]) -> io::Result<Self> {
         let file = match lease(path) {
             Err(err) if err.kind() == io::ErrorKind::NotFound => {

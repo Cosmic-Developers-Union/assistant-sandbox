@@ -35,7 +35,7 @@ jobs:
       - run: rustup target add x86_64-unknown-linux-musl
       - run: make build
       - run: ASSISTANT_SANDBOX_BUNDLE="$PWD/assistant-sandbox" go test -p 4 ./...
-      - run: python3 -m unittest discover -s tests/acceptance -p 'test_perf_samples.py'
+      - run: python3 -m unittest discover -s tests/acceptance -p 'test_*.py'
       - uses: golangci/golangci-lint-action@v9
         with:
           version: v2.14.0

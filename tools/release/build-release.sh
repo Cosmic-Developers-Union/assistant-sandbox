@@ -23,6 +23,7 @@ if [ -n "${ASB_GUEST_BUNDLE_TAG:-}" ]; then
 fi
 make "$target" native-go GOOS=linux GOARCH=amd64 VERSION="$version" LINUX_CLI="$binary" LINUX_BUNDLE="$bundle"
 core_dir=rust/target/x86_64-unknown-linux-gnu/release
+sh tools/release/build-guest-deb.sh "$core_dir/assistant-sandbox-guest-agent" "$version" "$staging/assistant-sandbox-guest-agent-amd64.deb"
 cp LICENSE "$staging/LICENSE"
 cp internal/installer/install.sh internal/installer/install-windows.ps1 "$staging/"
 tar -czf "$staging/assistant-sandbox-go-linux-amd64.tar.gz" LICENSE -C "$core_dir" libassistant_sandbox_go.a
@@ -42,6 +43,6 @@ zig_lib=$(zig env | sed -n 's/^[[:space:]]*\.lib_dir = "\([^"]*\)",$/\1/p')
   cd "$staging"
   sha256sum assistant-sandbox-cli-linux-amd64 assistant-sandbox-core-linux-amd64.bundle \
       assistant_sandbox-*.whl assistant-sandbox-*.tgz assistant-sandbox-go-linux-amd64.tar.gz \
-      install.sh install-windows.ps1 LICENSE SBOM.txt > SHA256SUMS
+      assistant-sandbox-guest-agent-amd64.deb install.sh install-windows.ps1 LICENSE SBOM.txt > SHA256SUMS
 )
 mv -- "$staging"/* "$output/"

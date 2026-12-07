@@ -3,6 +3,12 @@
 param([Parameter(Mandatory = $true)][string]$Binary)
 
 $ErrorActionPreference = 'Stop'
+
+function Invoke-InstallerWithoutFileHash($Installer, $Assets) {
+    function Get-FileHash { throw 'Get-FileHash is unavailable in this installer test.' }
+    & $Installer -AssetDirectory $Assets
+}
+
 $bundleAsset = 'assistant-sandbox-core-windows-amd64.bundle'
 $bundle = Join-Path (Split-Path -Parent (Resolve-Path -LiteralPath $Binary).Path) $bundleAsset
 $bundleHash = $null
@@ -12,7 +18,7 @@ if (Test-Path -LiteralPath $bundle -PathType Leaf) {
     $assetName = 'assistant-sandbox-cli-windows-amd64.exe'
 }
 $binaryHash = (Get-FileHash -LiteralPath $Binary -Algorithm SHA256).Hash
-$installer = Join-Path $PSScriptRoot '../../internal/installer/install-windows.ps1'
+$installer = [scriptblock]::Create((Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../../internal/installer/install-windows.ps1')))
 $originalLocalAppData = $env:LOCALAPPDATA
 $originalProcessPath = $env:PATH
 $originalUserPath = [Environment]::GetEnvironmentVariable('Path', 'User')
@@ -32,7 +38,7 @@ try {
     $env:LOCALAPPDATA = $fixture
     $installed = Join-Path $fixture 'Programs\AssistantSandbox\assistant-sandbox.exe'
 
-    & ([scriptblock]::Create((Get-Content -Raw -LiteralPath $installer))) -AssetDirectory $assetDir
+    Invoke-InstallerWithoutFileHash $installer $assetDir
     if ((Get-Command assistant-sandbox.exe).Source -ne $installed) { throw 'Installed executable was not found on PATH.' }
     if ((& $installed --version) -ne $expectedVersion) { throw 'Unexpected installed version.' }
     $bundleCache = Join-Path (Split-Path -Parent $installed) '.assistant-sandbox-bundles'
@@ -40,7 +46,7 @@ try {
 
     Move-Item -LiteralPath $installed -Destination "$installed.previous"
     Set-Content -LiteralPath $installed -Value 'previous version' -Encoding Ascii
-    & $installer -AssetDirectory $assetDir
+    Invoke-InstallerWithoutFileHash $installer $assetDir
     if ((Get-FileHash -LiteralPath $installed).Hash -ne $binaryHash) { throw 'Upgrade did not replace the old executable.' }
     if ((& $installed --version) -ne $expectedVersion) { throw 'Unexpected version after upgrade.' }
 
@@ -50,17 +56,9 @@ try {
         [IO.File]::AppendAllText($modified, 'previous fixture')
         Move-Item -LiteralPath $installed -Destination "$installed.before-self-update"
         Move-Item -LiteralPath $modified -Destination $installed
-        $marker = Join-Path (Split-Path -Parent $installed) '.assistant-sandbox-install'
-        $previousWrite = [DateTime]::UtcNow.AddDays(-1)
-        [IO.File]::SetLastWriteTimeUtc($marker, $previousWrite)
         & $installed self update --asset-dir $assetDir
-        if ($LASTEXITCODE -ne 0) { throw 'The executable failed to start self update.' }
-        $deadline = [DateTime]::UtcNow.AddMinutes(1)
-        do {
-            Start-Sleep -Milliseconds 500
-            $updated = [IO.File]::GetLastWriteTimeUtc($marker) -gt $previousWrite.AddMinutes(1)
-        } until ($updated -or [DateTime]::UtcNow -gt $deadline)
-        if (-not $updated -or (Get-FileHash -LiteralPath $installed).Hash -ne $binaryHash) {
+        if ($LASTEXITCODE -ne 0) { throw 'Native self update failed.' }
+        if ((Get-FileHash -LiteralPath $installed).Hash -ne $binaryHash) {
             throw 'Native self update did not replace the executable.'
         }
     }
@@ -83,7 +81,7 @@ try {
     if ($bundleHash) { Add-Content -LiteralPath (Join-Path $badAssets 'SHA256SUMS') -Value "$bundleHash  $bundleAsset" -Encoding Ascii }
     Set-Content -LiteralPath (Join-Path $badAssets $assetName) -Value 'invalid download' -Encoding Ascii
     try {
-        & $installer -AssetDirectory $badAssets
+        Invoke-InstallerWithoutFileHash $installer $badAssets
         throw 'Expected the installer to reject an incorrect SHA-256.'
     } catch {
         if ($_.Exception.Message -notlike 'SHA-256 verification failed*') { throw }

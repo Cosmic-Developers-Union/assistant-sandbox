@@ -28,6 +28,7 @@ jobs:
         with:
           go-version-file: go.mod
       - uses: ./.github/actions/guest-images
+        if: inputs.bundle-tag == ''
       - name: Install the Windows cross compiler
         run: |
           rustup target add x86_64-pc-windows-gnu
@@ -36,6 +37,8 @@ jobs:
           sudo apt-get install -y gcc-mingw-w64-x86-64-posix
       - name: Build the Windows executable
         env:
+          GUEST_APT_REPOSITORY: ${{ vars.GUEST_APT_REPOSITORY }}
+          GUEST_APT_PUBLIC_KEY_BASE64: ${{ vars.GUEST_APT_PUBLIC_KEY_BASE64 }}
           BUNDLE_TAG: ${{ inputs.bundle-tag }}
           BUNDLE_REPOSITORY: ${{ inputs.bundle-repository || github.repository }}
           GH_TOKEN: ${{ github.token }}

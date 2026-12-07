@@ -40,4 +40,5 @@ type Options struct {
 	Shell       string   `json:"shell,omitempty"`
 	System      string   `json:"system,omitempty"`
 	Term        string   `json:"term,omitempty"`
+	UpdateLayer string   `json:"update_layer,omitempty"`
 }

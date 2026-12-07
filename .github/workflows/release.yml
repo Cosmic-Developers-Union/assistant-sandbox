@@ -7,16 +7,35 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: release-${{ github.ref }}
+  group: release
 jobs:
+  guest-bundle:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.select.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE_REPOSITORY: ${{ vars.GUEST_BUNDLE_REPOSITORY || github.repository }}
+          GUEST_BUNDLE_RELEASE_TAG: ${{ vars.GUEST_BUNDLE_RELEASE_TAG }}
+          REFRESH_GUEST_BUNDLE: ${{ vars.REFRESH_GUEST_BUNDLE }}
+        run: |
+          tag=$(sh tools/release/select-bundle-tag.sh "$BUNDLE_REPOSITORY" "$GITHUB_REF_NAME")
+          printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
+
   windows:
+    needs: guest-bundle
     uses: ./.github/workflows/windows.yml
     with:
-      bundle-tag: ${{ vars.GUEST_BUNDLE_RELEASE_TAG }}
+      bundle-tag: ${{ needs.guest-bundle.outputs.tag }}
       bundle-repository: ${{ vars.GUEST_BUNDLE_REPOSITORY || github.repository }}
 
   release:
-    needs: windows
+    needs: [guest-bundle, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -48,7 +67,9 @@ jobs:
       - name: Build release CLIs and SBOM
         shell: bash
         env:
-          ASB_GUEST_BUNDLE_TAG: ${{ vars.GUEST_BUNDLE_RELEASE_TAG }}
+          GUEST_APT_REPOSITORY: ${{ vars.GUEST_APT_REPOSITORY }}
+          GUEST_APT_PUBLIC_KEY_BASE64: ${{ vars.GUEST_APT_PUBLIC_KEY_BASE64 }}
+          ASB_GUEST_BUNDLE_TAG: ${{ needs.guest-bundle.outputs.tag }}
           ASB_GUEST_BUNDLE_REPOSITORY: ${{ vars.GUEST_BUNDLE_REPOSITORY || github.repository }}
           GH_TOKEN: ${{ github.token }}
         run: sh tools/release/build-release.sh dist "${GITHUB_REF_NAME}"
@@ -131,6 +152,71 @@ jobs:
           name: verified-sdk
           path: verified-sdk
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-guest-deb
+          path: dist/assistant-sandbox-guest-agent-amd64.deb
+          if-no-files-found: error
+
+  apt-index:
+    runs-on: ubuntu-latest
+    needs: release
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-guest-deb
+          path: packages
+      - run: sudo apt-get update && sudo apt-get install -y apt-utils
+      - name: Sign the APT repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GUEST_APT_SIGNING_SUBKEY: ${{ secrets.GUEST_APT_SIGNING_SUBKEY }}
+          GUEST_APT_PUBLIC_KEY_BASE64: ${{ vars.GUEST_APT_PUBLIC_KEY_BASE64 }}
+        run: bash tools/release/stage-guest-apt.sh site/apt packages/assistant-sandbox-guest-agent-amd64.deb
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  apt:
+    runs-on: ubuntu-latest
+    needs: apt-index
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: deploy
+
+  publish:
+    runs-on: ubuntu-latest
+    needs: apt
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-guest-deb
+          path: packages
+      - name: Verify the deployed APT repository
+        env:
+          APT_SOURCE: ${{ vars.GUEST_APT_REPOSITORY }}
+          APT_KEY: ${{ vars.GUEST_APT_PUBLIC_KEY_BASE64 }}
+        run: |
+          set -euo pipefail
+          keyring="$RUNNER_TEMP/assistant-sandbox-archive.gpg"
+          printf '%s' "$APT_KEY" | base64 -d > "$keyring"
+          curl --fail --silent --show-error --retry 8 --retry-all-errors \
+            "$APT_SOURCE/dists/trixie/InRelease" -o "$RUNNER_TEMP/InRelease"
+          gpgv --keyring "$keyring" "$RUNNER_TEMP/InRelease"
+          package="packages/assistant-sandbox-guest-agent-amd64.deb"
+          version=$(dpkg-deb -f "$package" Version)
+          curl --fail --silent --show-error --retry 8 --retry-all-errors \
+            "$APT_SOURCE/pool/assistant-sandbox-guest-agent_${version}_amd64.deb" -o "$RUNNER_TEMP/guest.deb"
+          cmp "$package" "$RUNNER_TEMP/guest.deb"
       - name: Publish verified release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -140,7 +226,7 @@ jobs:
 
   packages:
     if: ${{ vars.PACKAGE_RELEASE_REPOSITORY != '' }}
-    needs: release
+    needs: publish
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -154,7 +240,7 @@ jobs:
 
   pypi:
     runs-on: ubuntu-latest
-    needs: release
+    needs: publish
     environment: pypi
     permissions:
       id-token: write
@@ -171,7 +257,7 @@ jobs:
 
   npm:
     runs-on: ubuntu-latest
-    needs: release
+    needs: publish
     environment: npm
     timeout-minutes: 15
     permissions:

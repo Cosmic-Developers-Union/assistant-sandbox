@@ -15,6 +15,7 @@ cd "$directory"
 for asset in \
   assistant-sandbox-cli-linux-amd64 \
   assistant-sandbox-core-linux-amd64.bundle \
+  assistant-sandbox-guest-agent-amd64.deb \
   assistant-sandbox-go-linux-amd64.tar.gz \
   assistant_sandbox-*.whl \
   assistant-sandbox-*.tgz \
@@ -31,6 +32,8 @@ done
 
 sha256sum -c SHA256SUMS
 grep -q 'assistant-sandbox' SBOM.txt
+test "$(dpkg-deb -f assistant-sandbox-guest-agent-amd64.deb Package)" = assistant-sandbox-guest-agent
+test "$(dpkg-deb -f assistant-sandbox-guest-agent-amd64.deb Architecture)" = amd64
 
 tar -tzf assistant-sandbox-go-linux-amd64.tar.gz | grep -x libassistant_sandbox_go.a
 cli=assistant-sandbox-cli-linux-amd64

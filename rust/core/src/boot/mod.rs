@@ -69,7 +69,9 @@ pub fn write(
         writer: BufWriter::new(fs::File::create(work.join("guest.cpio"))?),
         inode: 0,
     };
-    for dir in ["bin", "dev", "root", "lower", "state", "defaults"] {
+    for dir in [
+        "bin", "dev", "root", "lower", "state", "defaults", "updates",
+    ] {
         image.add(dir, 0o040755, 0, 0, &[])?;
     }
     image.add(
@@ -99,6 +101,18 @@ pub fn write(
     }
     image.add("dev/ubda", 0o060600, 98, 0, &[])?;
     image.add("dev/ubdb", 0o060600, 98, 16, &[])?;
+    #[cfg(target_os = "linux")]
+    if launch.update_layer.is_some() && matches!(machine, Machine::Uml) {
+        let index = mounts.len() + 2;
+        let letter = (b'a' + index as u8) as char;
+        image.add(
+            &format!("dev/ubd{letter}"),
+            0o060600,
+            98,
+            16 * index as u32,
+            &[],
+        )?;
+    }
     if let Some(data) = imported {
         image.add("assistant-import.tar", 0o100600, 0, 0, data)?;
     }
@@ -132,7 +146,13 @@ pub fn write(
             writeln!(init, "/bin/busybox mount -t ext4 /dev/{drive}b /state\nupper=/state/upper\nwork=/state/work").unwrap();
         }
     }
-    init.push_str("/bin/busybox mkdir -p \"$upper\" \"$work\"\n/bin/busybox mount -t overlay -o lowerdir=/defaults:/lower,upperdir=$upper,workdir=$work overlay /root\n");
+    init.push_str("layers=/defaults:/lower\nagent=/assistant-agent\n");
+    if launch.update_layer.is_some() {
+        let letter = (b'c' + mounts.len() as u8) as char;
+        writeln!(init, "/bin/busybox mount -t ext4 -o ro,noload /dev/{drive}{letter} /updates 2>/dev/null || /bin/busybox mount -t btrfs -o ro,nologreplay,subvolid=5 /dev/{drive}{letter} /updates").unwrap();
+        init.push_str("updates=/updates/upper\n[ -d \"$updates\" ] || updates=/updates/assistant-system/upper\n[ -d \"$updates\" ]\nlayers=/defaults:$updates:/lower\nif [ -x \"$updates/usr/lib/assistant-sandbox/guest-agent\" ]; then\n    agent=$updates/usr/lib/assistant-sandbox/guest-agent\nfi\n");
+    }
+    init.push_str("/bin/busybox mkdir -p \"$upper\" \"$work\"\n/bin/busybox mount -t overlay -o lowerdir=$layers,upperdir=$upper,workdir=$work overlay /root\n");
     init.push_str(include_str!("init.sh"));
     image.add(
         "assistant-session",

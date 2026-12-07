@@ -34,6 +34,7 @@ pub struct Launch {
     pub directory: Option<std::path::PathBuf>,
     pub read_only: bool,
     pub system: Option<std::path::PathBuf>,
+    pub update_layer: Option<std::path::PathBuf>,
     pub mounts: Vec<Mount>,
     pub script: String,
     pub shell: Shell,
