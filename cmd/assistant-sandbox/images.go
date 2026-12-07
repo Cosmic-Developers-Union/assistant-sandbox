@@ -9,9 +9,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"text/tabwriter"
 
+	sandbox "github.com/Cosmic-Developers-Union/assistant-sandbox/sdk/go"
 	"github.com/spf13/cobra"
 )
 
@@ -32,17 +34,15 @@ func newImagesCommand() *cobra.Command {
 		&cobra.Command{
 			Use: "pull", Short: "Download the image for this CLI version", Args: cobra.NoArgs,
 			RunE: func(cmd *cobra.Command, _ []string) error {
-				if bundleDigest == "" {
-					_, err := fmt.Fprintln(cmd.OutOrStdout(), "This build includes its guest image.")
-					return err
-				}
-				executable, err := cliExecutable()
+				path, err := cliBundle(cmd.Context(), cmd.ErrOrStderr())
 				if err != nil {
 					return err
 				}
-				path, err := pullBundle(cmd.Context(), filepath.Dir(executable), cmd.ErrOrStderr())
-				if err != nil {
-					return err
+				if runtime.GOOS == "windows" {
+					_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "Preparing the guest image cache...")
+					if err := sandbox.PrepareQEMU(path, ""); err != nil {
+						return fmt.Errorf("prepare guest image: %w", err)
+					}
 				}
 				_, err = fmt.Fprintln(cmd.OutOrStdout(), path)
 				return err

@@ -21,6 +21,10 @@ pub use assistant_sandbox_protocol::{Event, Launch, Mode, Outcome, Stream};
 pub use runtime::{Completed, Console, capture};
 pub use session::{Desktop, ExecOptions, Execution, Sandbox, ShellSession, Vnc};
 
+pub fn prepare_qemu_assets(bundle: Option<&Path>, engine: Option<&Path>) -> io::Result<()> {
+    engine::prepare_qemu(bundle, engine)
+}
+
 fn prepare(launch: &mut Launch) -> io::Result<u32> {
     let memory = launch.memory_mib.unwrap_or(4096);
     if !(256..=16_384).contains(&memory)

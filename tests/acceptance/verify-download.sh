@@ -48,8 +48,11 @@ test "$(stat -c %s "$cli")" -lt "$(stat -c %s "$bundle")"
 if [ -f assistant-sandbox-cli-windows-amd64.exe ]; then
   windows_cli=assistant-sandbox-cli-windows-amd64.exe
   windows_bundle=assistant-sandbox-core-windows-amd64.bundle
+  windows_engine=assistant-sandbox-engine-qemu-windows-amd64.tar.gz
   grep -F "  $windows_cli" SHA256SUMS >/dev/null
   grep -F "  $windows_bundle" SHA256SUMS >/dev/null
+  grep -F "  $windows_engine" SHA256SUMS >/dev/null
+  tar -tzf "$windows_engine" | grep -Fx qemu-system-x86_64.exe
   file "$windows_cli" | grep -E 'PE32\+ executable.*x86-64'
   test "$(stat -c %s "$windows_cli")" -lt "$(stat -c %s "$windows_bundle")"
 fi

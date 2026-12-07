@@ -20,6 +20,7 @@ previous=$(gh release view --repo "$1" --json tagName,assets,isDraft,isPrereleas
   select((.isDraft or .isPrerelease) | not)
   | select([.assets[].name] | index("SHA256SUMS") != null and
       index("assistant-sandbox-guest-agent-amd64.deb") != null and
+      index("assistant-sandbox-engine-qemu-windows-amd64.tar.gz") != null and
       index("assistant-sandbox-core-linux-amd64.bundle") != null and
       index("assistant-sandbox-core-windows-amd64.bundle") != null)
   | .tagName') || exit 0
@@ -32,7 +33,7 @@ git merge-base --is-ancestor "refs/tags/$previous" "refs/tags/$2" || exit 0
 # the embedded agent must change to boot the guest or initialize its relays.
 git diff --quiet "refs/tags/$previous" "refs/tags/$2" -- \
     Makefile .cargo rust-toolchain rust-toolchain.toml guest/hostroot filesystem/qcowfs internal/third_party/qcow2lib go.mod go.sum \
-    rust/protocol tools/pack-bundle.py tools/release/pack-qemu-windows.sh || exit 0
+    rust/protocol tools/pack-bundle.py || exit 0
 
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT

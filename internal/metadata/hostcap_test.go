@@ -22,6 +22,7 @@ var hostImportAllowlist = map[string]map[string]bool{
 		"cmd/assistant-sandbox/exec.go":              true,
 		"cmd/assistant-sandbox/bundle.go":            true,
 		"cmd/assistant-sandbox/image_update.go":      true,
+		"cmd/assistant-sandbox/engines.go":           true,
 		"cmd/assistant-sandbox/images.go":            true,
 		"cmd/assistant-sandbox/doctor.go":            true,
 		"cmd/assistant-sandbox/self.go":              true,

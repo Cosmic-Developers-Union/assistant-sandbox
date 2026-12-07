@@ -35,6 +35,7 @@ type Options struct {
 	Mode        Mode     `json:"mode,omitempty"`
 	Mounts      []Mount  `json:"mounts,omitempty"`
 	Publish     []string `json:"publish,omitempty"`
+	QemuEngine  string   `json:"qemu_engine,omitempty"`
 	ReadOnly    bool     `json:"read_only,omitempty"`
 	Script      string   `json:"script,omitempty"`
 	Shell       string   `json:"shell,omitempty"`

@@ -90,22 +90,37 @@ pub(super) fn run(
     let path = work.path();
     let share_token = workspace.as_ref().map(|_| token()).transpose()?;
     let network_token = network.as_ref().map(|_| token()).transpose()?;
-    let program = executable(assets, path)?;
+    let cache = cache_home()
+        .map(|cache| {
+            fs::create_dir_all(&cache)?;
+            cache.canonicalize()
+        })
+        .transpose()?;
+    if let (false, Some(directory), Some(cache)) = (
+        launch.read_only,
+        launch.directory.as_deref(),
+        cache.as_deref(),
+    ) && (cache.starts_with(directory) || directory.starts_with(cache))
+    {
+        return Err(invalid(
+            "the QEMU cache must be outside the writable workspace",
+        ));
+    }
+    let program = executable(launch, cache.as_deref())?;
     trace("QEMU executable ready");
-    fs::write(
-        path.join("bzImage"),
-        assets.unpack("qemu_kernel", 32 << 20)?,
-    )?;
-    // Each VM receives its own immutable base and write layer. QEMU opens the
-    // base image read-only and uses its own locking for persistent QCOW2 files.
-    assets.copy_root(File::create(path.join("root.qcow2"))?)?;
+    let base = if let Some(cache) = cache.as_deref() {
+        prepare_image(assets, cache)?
+    } else {
+        write_base(assets, path)?;
+        path.to_path_buf()
+    };
     trace("root image ready");
     let system = launch
         .system
         .clone()
         .unwrap_or_else(|| path.join("system.qcow2"));
     prepare_disk(&system, &assets.unpack("system", 32 << 20)?)?;
-    let mut disks = vec![path.join("root.qcow2"), system];
+    let mut disks = vec![base.join("root.qcow2"), system];
     if !launch.mounts.is_empty() {
         let seed = assets.unpack("data", 32 << 20)?;
         for mount in &launch.mounts {
@@ -150,8 +165,10 @@ pub(super) fn run(
             "none",
             "-nic",
             "none",
-            "-kernel",
-            "bzImage",
+        ])
+        .arg("-kernel")
+        .arg(base.join("bzImage"))
+        .args([
             "-initrd",
             "guest.cpio",
             "-append",
@@ -455,16 +472,136 @@ fn send_input(mut source: impl Read, mut output: impl Write) -> io::Result<()> {
     }
 }
 
-fn executable(assets: &Assets, workspace: &Path) -> io::Result<PathBuf> {
+fn cache_home() -> Option<PathBuf> {
+    #[cfg(windows)]
+    return std::env::var_os("LOCALAPPDATA")
+        .filter(|path| !path.is_empty())
+        .map(|path| PathBuf::from(path).join("assistant-sandbox"));
+    #[cfg(not(windows))]
+    None
+}
+
+fn publish_assets(
+    destination: &Path,
+    required: &[&str],
+    write: impl FnOnce(&Path) -> io::Result<()>,
+) -> io::Result<PathBuf> {
+    let ready = || {
+        required
+            .iter()
+            .all(|entry| destination.join(entry).is_file())
+    };
+    if !ready() {
+        let parent = destination
+            .parent()
+            .ok_or_else(|| invalid("missing cache directory"))?;
+        fs::create_dir_all(parent)?;
+        let stage = tempfile::Builder::new()
+            .prefix(".prepare-")
+            .tempdir_in(parent)?;
+        write(stage.path())?;
+        if !required
+            .iter()
+            .all(|entry| stage.path().join(entry).is_file())
+        {
+            return Err(invalid("incomplete QEMU assets"));
+        }
+        if let Err(err) = fs::rename(stage.path(), destination)
+            && !ready()
+        {
+            return Err(err);
+        }
+    }
+    destination.canonicalize()
+}
+
+#[cfg(test)]
+#[test]
+fn publishes_complete_assets_and_reuses_them() {
+    let work = tempfile::tempdir().unwrap();
+    let cache = work.path().join("cache");
+    let write = |directory: &Path| fs::write(directory.join("root.qcow2"), b"root");
+
+    let partial = publish_assets(&cache, &["root.qcow2", "bzImage"], write);
+    assert!(partial.is_err());
+    assert!(!cache.exists());
+
+    publish_assets(&cache, &["root.qcow2", "bzImage"], |directory| {
+        write(directory)?;
+        fs::write(directory.join("bzImage"), b"kernel")
+    })
+    .unwrap();
+    publish_assets(&cache, &["root.qcow2", "bzImage"], |_| {
+        panic!("prepared assets should be reused")
+    })
+    .unwrap();
+}
+
+fn write_base(assets: &Assets, directory: &Path) -> io::Result<()> {
+    fs::write(
+        directory.join("bzImage"),
+        assets.unpack("qemu_kernel", 32 << 20)?,
+    )?;
+    assets.copy_root(File::create(directory.join("root.qcow2"))?)
+}
+
+fn prepare_image(assets: &Assets, cache: &Path) -> io::Result<PathBuf> {
+    publish_assets(
+        &cache.join("qemu-images").join(&assets.cache_key),
+        &["root.qcow2", "bzImage"],
+        |directory| write_base(assets, directory),
+    )
+}
+
+fn prepare_engine(engine: &Path, cache: &Path) -> io::Result<PathBuf> {
+    let engine = engine.canonicalize()?;
+    let file = File::open(&engine)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(invalid("expected a QEMU engine archive"));
+    }
+    let key = crate::assets::file_key(&engine, &metadata)?;
+    let directory = publish_assets(
+        &cache.join("qemu-engines").join(key),
+        &["qemu-system-x86_64.exe", "share/bios-256k.bin"],
+        |directory| {
+            let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(file));
+            archive.set_preserve_permissions(false);
+            for member in archive.entries()? {
+                let mut member = member?;
+                if !member.header().entry_type().is_file() || !member.unpack_in(directory)? {
+                    return Err(invalid("invalid entry in QEMU engine archive"));
+                }
+            }
+            Ok(())
+        },
+    )?;
+    Ok(directory.join("qemu-system-x86_64.exe"))
+}
+
+pub(super) fn prepare_cached(bundle: Option<&Path>, engine: Option<&Path>) -> io::Result<()> {
+    let cache = cache_home().ok_or_else(|| invalid("set LOCALAPPDATA to a writable directory"))?;
+    if let Some(bundle) = bundle {
+        prepare_image(&Assets::open(bundle)?, &cache)?;
+    }
+    if let Some(engine) = engine {
+        prepare_engine(engine, &cache)?;
+    }
+    Ok(())
+}
+
+fn executable(launch: &Launch, cache: Option<&Path>) -> io::Result<PathBuf> {
     if let Some(path) = std::env::var_os("ASSISTANT_SANDBOX_QEMU") {
         if !path.is_empty() {
             return PathBuf::from(path).canonicalize();
         }
     }
     if cfg!(windows) {
-        let directory = workspace.join("qemu");
-        assets.unpack_qemu(&directory)?;
-        Ok(directory.join("qemu-system-x86_64.exe"))
+        let engine = launch.qemu_engine.clone().or_else(|| {
+            std::env::var_os("ASSISTANT_SANDBOX_QEMU_ENGINE").filter(|path| !path.is_empty()).map(PathBuf::from)
+        }).ok_or_else(|| invalid("use engines pull or set ASSISTANT_SANDBOX_QEMU_ENGINE to the QEMU engine archive"))?;
+        let cache = cache.ok_or_else(|| invalid("set LOCALAPPDATA to a writable directory"))?;
+        prepare_engine(&engine, cache)
     } else {
         // Resolve before changing the VM working directory.
         std::env::var_os("PATH")

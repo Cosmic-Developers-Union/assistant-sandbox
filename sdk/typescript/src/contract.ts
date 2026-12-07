@@ -25,6 +25,7 @@ export interface Options {
   mode?: Mode;
   mounts?: Mount[];
   publish?: string[];
+  qemu_engine?: string;
   read_only?: boolean;
   script?: string;
   shell?: Shell;

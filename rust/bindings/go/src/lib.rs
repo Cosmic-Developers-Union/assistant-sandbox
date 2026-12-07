@@ -130,6 +130,19 @@ free!(asb_free_desktop, Desktop);
 free!(asb_free_vnc, Vnc);
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn asb_prepare_qemu(bundle: *const c_char, engine: *const c_char) -> Error {
+    let prepare = || {
+        let bundle = unsafe { string(bundle)? };
+        let engine = unsafe { string(engine)? };
+        assistant_sandbox_core::prepare_qemu_assets(
+            (!bundle.is_empty()).then(|| Path::new(bundle)),
+            (!engine.is_empty()).then(|| Path::new(engine)),
+        )
+    };
+    result(prepare())
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn asb_console_start(
     bundle: *const c_char,
     config: *const c_char,

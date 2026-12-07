@@ -28,7 +28,19 @@ import (
 // Runtime identifies a verified sandbox image bundle. The CLI includes one.
 type Runtime struct {
 	Bundle      string
+	QemuEngine  string
 	UpdateLayer string
+}
+
+// PrepareQEMU caches the supplied image and engine assets before guest startup.
+func PrepareQEMU(bundle, engine string) error {
+	if strings.ContainsRune(bundle, 0) || strings.ContainsRune(engine, 0) {
+		return errors.New("invalid QEMU asset path")
+	}
+	image, archive := C.CString(bundle), C.CString(engine)
+	defer C.free(unsafe.Pointer(image))
+	defer C.free(unsafe.Pointer(archive))
+	return bindingError(C.asb_prepare_qemu(image, archive))
 }
 
 type console struct{ handle *C.AsbConsole }
@@ -115,6 +127,9 @@ func (r Runtime) Run(ctx context.Context, options Options, stdin io.Reader, stdo
 	}
 	if options.UpdateLayer == "" {
 		options.UpdateLayer = r.UpdateLayer
+	}
+	if options.QemuEngine == "" {
+		options.QemuEngine = r.QemuEngine
 	}
 	var handle *C.AsbConsole
 	if err := launchConfig(r.Bundle, options, func(bundle, config *C.char) C.AsbError {

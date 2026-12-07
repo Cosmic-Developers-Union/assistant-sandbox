@@ -11,6 +11,8 @@ function Invoke-InstallerWithoutFileHash($Installer, $Assets) {
 
 $bundleAsset = 'assistant-sandbox-core-windows-amd64.bundle'
 $bundle = Join-Path (Split-Path -Parent (Resolve-Path -LiteralPath $Binary).Path) $bundleAsset
+$engineAsset = 'assistant-sandbox-engine-qemu-windows-amd64.tar.gz'
+$engine = Join-Path (Split-Path -Parent (Resolve-Path -LiteralPath $Binary).Path) $engineAsset
 $bundleHash = $null
 $assetName = 'assistant-sandbox-windows-amd64.exe'
 if (Test-Path -LiteralPath $bundle -PathType Leaf) {
@@ -65,6 +67,7 @@ try {
 
     if (Test-Path -LiteralPath $bundleCache) { throw 'The upgrade created a guest bundle cache.' }
     if ($bundleHash) {
+        Copy-Item -LiteralPath $engine -Destination (Split-Path -Parent $installed)
         $previousBundle = $env:ASSISTANT_SANDBOX_BUNDLE
         try {
             $env:ASSISTANT_SANDBOX_BUNDLE = $bundle

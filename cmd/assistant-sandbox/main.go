@@ -38,7 +38,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		newGuestCommand("bash", "Run Bash inside the sandbox", false),
 		newGuestCommand("desktop", "Launch the Debian desktop", true),
 		newExecCommand(), newDoctorCommand(), newHostCommand(), newMCPCommand(),
-		newSelfCommand(), newImagesCommand(),
+		newSelfCommand(), newImagesCommand(), newEnginesCommand(),
 		&cobra.Command{
 			Use: "nano", Short: "Run the lightweight shell", DisableFlagParsing: true,
 			RunE: withExitCode(func(cmd *cobra.Command, args []string) (int, error) {

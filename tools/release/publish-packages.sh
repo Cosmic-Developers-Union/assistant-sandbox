@@ -23,7 +23,8 @@ awk 'NF != 2 || length($1) != 64 || $1 ~ /[^0-9a-fA-F]/ || $2 !~ /^[0-9a-zA-Z][0
   END { if (!NR || bad) exit 1 }' SHA256SUMS
 sha256sum --check --strict SHA256SUMS
 for required in install.sh install-windows.ps1 assistant-sandbox-cli-linux-amd64 assistant-sandbox-cli-windows-amd64.exe \
-  assistant-sandbox-core-linux-amd64.bundle assistant-sandbox-core-windows-amd64.bundle; do
+  assistant-sandbox-core-linux-amd64.bundle assistant-sandbox-core-windows-amd64.bundle \
+  assistant-sandbox-engine-qemu-windows-amd64.tar.gz; do
   awk -v asset="$required" '$2 == asset { count++ } END { if (count != 1) exit 1 }' SHA256SUMS
 done
 set -- SHA256SUMS

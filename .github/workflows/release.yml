@@ -79,7 +79,7 @@ jobs:
           path: dist
       - name: Record the verified Windows CLI and guest bundle
         working-directory: dist
-        run: sha256sum assistant-sandbox-cli-windows-amd64.exe assistant-sandbox-core-windows-amd64.bundle >> SHA256SUMS
+        run: sha256sum assistant-sandbox-cli-windows-amd64.exe assistant-sandbox-core-windows-amd64.bundle assistant-sandbox-engine-qemu-windows-amd64.tar.gz >> SHA256SUMS
       - name: Verify the Linux executable and registry packages
         run: |
           root="$PWD/dist"

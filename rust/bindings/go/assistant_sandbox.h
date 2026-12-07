@@ -38,6 +38,7 @@ typedef struct {
 // destructor after the last use. Calls may share a live handle across threads.
 void asb_free_bytes(AsbBytes);
 AsbError asb_console_start(const char *, const char *, AsbConsole **);
+AsbError asb_prepare_qemu(const char *, const char *);
 AsbError asb_console_read(const AsbConsole *, uint8_t, uint8_t *, size_t, size_t *);
 AsbError asb_console_write(const AsbConsole *, const uint8_t *, size_t);
 AsbError asb_console_wait(const AsbConsole *, int *);

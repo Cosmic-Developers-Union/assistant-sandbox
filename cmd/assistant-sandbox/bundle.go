@@ -47,16 +47,25 @@ func cliRuntime(ctx context.Context, stderr io.Writer) (sandbox.Runtime, error) 
 }
 
 func baseCLIRuntime(ctx context.Context, stderr io.Writer) (sandbox.Runtime, error) {
-	if bundle := os.Getenv("ASSISTANT_SANDBOX_BUNDLE"); bundle != "" {
-		return sandbox.Runtime{Bundle: bundle}, nil
-	}
-	executable, err := cliExecutable()
+	bundle, err := cliBundle(ctx, stderr)
 	if err != nil {
 		return sandbox.Runtime{}, err
 	}
+	engine, err := cliEngine(ctx, stderr)
+	return sandbox.Runtime{Bundle: bundle, QemuEngine: engine}, err
+}
+
+func cliBundle(ctx context.Context, stderr io.Writer) (string, error) {
+	if bundle := os.Getenv("ASSISTANT_SANDBOX_BUNDLE"); bundle != "" {
+		return bundle, nil
+	}
+	executable, err := cliExecutable()
+	if err != nil {
+		return "", err
+	}
 	// Developer and older portable builds still carry their own image.
 	if bundleDigest == "" {
-		return sandbox.Runtime{Bundle: executable}, nil
+		return executable, nil
 	}
 	directory := filepath.Dir(executable)
 	asset := bundleAsset()
@@ -66,17 +75,17 @@ func baseCLIRuntime(ctx context.Context, stderr io.Writer) (sandbox.Runtime, err
 	} {
 		found, err := regularBundle(candidate)
 		if err != nil {
-			return sandbox.Runtime{}, err
+			return "", err
 		}
 		if found {
-			return sandbox.Runtime{Bundle: candidate}, nil
+			return candidate, nil
 		}
 	}
 	path, err := pullBundle(ctx, directory, stderr)
 	if err != nil {
-		return sandbox.Runtime{}, fmt.Errorf("prepare guest bundle: %w. For offline use, put %s beside the CLI or set ASSISTANT_SANDBOX_BUNDLE", err, asset)
+		return "", fmt.Errorf("prepare guest bundle: %w. For offline use, put %s beside the CLI or set ASSISTANT_SANDBOX_BUNDLE", err, asset)
 	}
-	return sandbox.Runtime{Bundle: path}, nil
+	return path, nil
 }
 
 func cliExecutable() (string, error) {
@@ -179,6 +188,10 @@ func releaseDownloadURL(repository, tag string) string {
 }
 
 func ensureGuestBundle(ctx context.Context, source, digest, destination string, stderr io.Writer) error {
+	return ensureAsset(ctx, source, "", digest, destination, "Guest bundle", stderr)
+}
+
+func ensureAsset(ctx context.Context, source, local, digest, destination, label string, stderr io.Writer) error {
 	directory := filepath.Dir(destination)
 	if err := os.MkdirAll(directory, 0o700); err != nil {
 		return err
@@ -204,12 +217,17 @@ func ensureGuestBundle(ctx context.Context, source, digest, destination string, 
 	}()
 	hash := sha256.New()
 	writer := io.MultiWriter(file, hash)
-	size, err := downloadFullBundle(ctx, source, writer, stderr)
+	var size int64
+	if local != "" {
+		size, err = copyLocalAsset(local, writer)
+	} else {
+		size, err = downloadAsset(ctx, source, label, writer, stderr)
+	}
 	if err != nil {
 		return err
 	}
 	if hex.EncodeToString(hash.Sum(nil)) != digest {
-		return errors.New("downloaded bundle failed SHA-256 verification")
+		return fmt.Errorf("%s failed SHA-256 verification", label)
 	}
 	if err := errors.Join(file.Sync(), file.Close(), ctx.Err()); err != nil {
 		return err
@@ -217,12 +235,21 @@ func ensureGuestBundle(ctx context.Context, source, digest, destination string, 
 	if err := os.Rename(file.Name(), destination); err != nil {
 		return err
 	}
-	_, _ = fmt.Fprintf(stderr, "Guest bundle ready (%.1f MiB).\n", float64(size)/(1<<20))
+	_, _ = fmt.Fprintf(stderr, "%s ready (%.1f MiB).\n", label, float64(size)/(1<<20))
 	return nil
 }
 
-func downloadFullBundle(ctx context.Context, source string, writer, stderr io.Writer) (int64, error) {
-	_, _ = fmt.Fprintf(stderr, "Downloading guest bundle from %s\n", source)
+func copyLocalAsset(path string, writer io.Writer) (int64, error) {
+	file, err := os.Open(path) //nolint:gosec // Local release artifact, verified against the embedded digest.
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = file.Close() }()
+	return io.Copy(writer, file)
+}
+
+func downloadAsset(ctx context.Context, source, label string, writer, stderr io.Writer) (int64, error) {
+	_, _ = fmt.Fprintf(stderr, "Downloading %s from %s\n", strings.ToLower(label), source)
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, source, nil)
 	if err != nil {
 		return 0, err
@@ -233,9 +260,9 @@ func downloadFullBundle(ctx context.Context, source string, writer, stderr io.Wr
 	}
 	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
-		return 0, fmt.Errorf("bundle download returned HTTP %s", response.Status)
+		return 0, fmt.Errorf("%s download returned HTTP %s", label, response.Status)
 	}
-	progress := downloadProgress{output: stderr, label: "Guest bundle", total: response.ContentLength, lastUpdate: time.Now()}
+	progress := downloadProgress{output: stderr, label: label, total: response.ContentLength, lastUpdate: time.Now()}
 	return io.Copy(io.MultiWriter(writer, &progress), response.Body)
 }
 

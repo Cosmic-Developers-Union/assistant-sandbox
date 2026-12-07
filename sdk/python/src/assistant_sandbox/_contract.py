@@ -32,6 +32,7 @@ class Options:
     mode: Mode | None = None
     mounts: list[Mount] = field(default_factory=list)
     publish: list[str] = field(default_factory=list)
+    qemu_engine: str | None = None
     read_only: bool = False
     script: str | None = None
     shell: Shell | None = None

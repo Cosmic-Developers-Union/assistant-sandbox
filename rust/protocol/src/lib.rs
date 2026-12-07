@@ -30,6 +30,7 @@ pub enum Mode {
 pub struct Launch {
     pub mode: Mode,
     pub engine: String,
+    pub qemu_engine: Option<std::path::PathBuf>,
     pub memory_mib: Option<u32>,
     pub directory: Option<std::path::PathBuf>,
     pub read_only: bool,

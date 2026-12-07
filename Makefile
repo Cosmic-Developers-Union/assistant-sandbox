@@ -11,6 +11,7 @@ LINUX_CLI ?= dist/assistant-sandbox-cli-linux-amd64
 LINUX_BUNDLE ?= dist/assistant-sandbox-core-linux-amd64.bundle
 WINDOWS_CLI ?= dist/assistant-sandbox-cli-windows-amd64.exe
 WINDOWS_BUNDLE ?= dist/assistant-sandbox-core-windows-amd64.bundle
+WINDOWS_ENGINE ?= dist/assistant-sandbox-engine-qemu-windows-amd64.tar.gz
 NANO_OUTPUT ?= dist/assistant-nano$(shell go env GOEXE)
 GOLANGCI_LINT_VERSION := v2.14.0
 CARGO ?= cargo
@@ -36,7 +37,7 @@ define stamp-native-library
 		mv -f "sdk/go/z_native_$(2)_amd64.go.tmp" "sdk/go/z_native_$(2)_amd64.go"
 endef
 
-.PHONY: build guest-assets rootfs install release linux-release linux-cli linux-bundle windows windows-cli windows-bundle windows-native nano nano-web clean lint test test-sdks toolchain offline-check getting-started perf-native native-go native-go-musl sdk-packages
+.PHONY: build guest-assets rootfs install release linux-release linux-cli linux-bundle windows windows-cli windows-bundle windows-engine windows-native nano nano-web clean lint test test-sdks toolchain offline-check getting-started perf-native native-go native-go-musl sdk-packages
 
 build: guest-assets native-go native-go-musl
 	@set -e; output=$$(mktemp "$(CLI_OUTPUT).tmp.XXXXXX"); trap 'rm -f "$$output"' EXIT; \
@@ -90,7 +91,7 @@ linux-cli: native-go-musl
 		chmod 0755 "$$output"; mv -f "$$output" "$(LINUX_CLI)"; \
 		printf 'Built %s\n' "$(LINUX_CLI)"
 
-windows: windows-bundle
+windows: windows-bundle windows-engine
 	$(MAKE) windows-cli
 
 windows-native:
@@ -101,17 +102,23 @@ windows-native:
 windows-bundle: guest-assets native-go
 	@mkdir -p "$(dir $(WINDOWS_BUNDLE))"
 	@set -e; stage=$$(mktemp -d "$(dir $(WINDOWS_BUNDLE)).windows.XXXXXX"); trap 'rm -rf "$$stage"' EXIT; \
-		sh tools/release/pack-qemu-windows.sh "$$stage/qemu.tar.gz"; \
 		python3 tools/pack-bundle.py "$$stage/windows.bundle" \
-		"$(SDK_BIN_DIR)/assistant-sandbox-guest-agent" --qemu "$$stage/qemu.tar.gz"; \
+		"$(SDK_BIN_DIR)/assistant-sandbox-guest-agent"; \
 		mv -f "$$stage/windows.bundle" "$(WINDOWS_BUNDLE)"
+
+windows-engine:
+	@mkdir -p "$(dir $(WINDOWS_ENGINE))"
+	@set -e; stage=$$(mktemp -d "$(dir $(WINDOWS_ENGINE)).qemu.XXXXXX"); trap 'rm -rf "$$stage"' EXIT; \
+		sh tools/release/pack-qemu-windows.sh "$$stage/qemu.tar.gz"; \
+		mv -f "$$stage/qemu.tar.gz" "$(WINDOWS_ENGINE)"
 
 windows-cli: windows-native
 	@mkdir -p "$(dir $(WINDOWS_CLI))"
 	@set -e; digest=$$(sha256sum < "$(WINDOWS_BUNDLE)"); digest=$${digest%% *}; \
+		engine=$$(sha256sum < "$(WINDOWS_ENGINE)"); engine=$${engine%% *}; \
 		stage=$$(mktemp -d "$(dir $(WINDOWS_CLI)).windows.XXXXXX"); trap 'rm -rf "$$stage"' EXIT; \
 		CGO_ENABLED=1 GOOS=windows GOARCH=amd64 CC="$(WINDOWS_CC)" go build -trimpath \
-		-ldflags "-linkmode external -extldflags -static -X main.version=$(VERSION) -X main.bundleDigest=$$digest $(APT_RELEASE_LDFLAGS)" \
+		-ldflags "-linkmode external -extldflags -static -X main.version=$(VERSION) -X main.bundleDigest=$$digest -X main.qemuEngineDigest=$$engine $(APT_RELEASE_LDFLAGS)" \
 		-o "$$stage/assistant-sandbox.exe" ./cmd/assistant-sandbox; \
 		mv -f "$$stage/assistant-sandbox.exe" "$(WINDOWS_CLI)"
 

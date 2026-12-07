@@ -45,6 +45,7 @@ jobs:
         run: |
           if [ -n "$BUNDLE_TAG" ]; then
             sh tools/release/download-bundle.sh "$BUNDLE_REPOSITORY" "$BUNDLE_TAG" windows dist/assistant-sandbox-core-windows-amd64.bundle
+            make windows-engine
             make windows-cli
           else
             make windows
@@ -55,6 +56,7 @@ jobs:
           path: |
             dist/assistant-sandbox-cli-windows-amd64.exe
             dist/assistant-sandbox-core-windows-amd64.bundle
+            dist/assistant-sandbox-engine-qemu-windows-amd64.tar.gz
           compression-level: 0
           if-no-files-found: error
 
@@ -76,6 +78,14 @@ jobs:
       - name: Verify Windows CLI commands
         id: windows_cli
         run: |
+          & ./assistant-sandbox-cli-windows-amd64.exe engines pull qemu
+          if ($LASTEXITCODE -ne 0) { throw "QEMU engine preparation failed" }
+          & ./assistant-sandbox-cli-windows-amd64.exe images pull
+          if ($LASTEXITCODE -ne 0) { throw "Guest image preparation failed" }
+          $cache = Join-Path $env:LOCALAPPDATA 'assistant-sandbox'
+          $qemu = @(Get-ChildItem (Join-Path $cache 'qemu-engines') -Recurse -Filter qemu-system-x86_64.exe)
+          $roots = @(Get-ChildItem (Join-Path $cache 'qemu-images') -Recurse -Filter root.qcow2)
+          if ($qemu.Count -ne 1 -or $roots.Count -ne 1) { throw "Expected one prepared engine and one prepared root image" }
           if ($env:GITHUB_REF_TYPE -eq 'tag') {
             $actual = & ./assistant-sandbox-cli-windows-amd64.exe --version
             if ($LASTEXITCODE -ne 0 -or $actual -ne "assistant-sandbox $env:GITHUB_REF_NAME") {
@@ -83,6 +93,11 @@ jobs:
             }
           }
           python -X utf8 tests/acceptance/windows-cli-check.py ./assistant-sandbox-cli-windows-amd64.exe
+          if ($LASTEXITCODE -ne 0) { throw "Windows CLI acceptance failed" }
+          foreach ($asset in @($qemu[0], $roots[0])) {
+            $retained = Get-Item -LiteralPath $asset.FullName
+            if ($retained.LastWriteTimeUtc -ne $asset.LastWriteTimeUtc) { throw "Startup rebuilt a prepared asset: $asset" }
+          }
       - name: Verify PowerShell install and upgrade
         shell: powershell
         run: ./tests/acceptance/windows-install-check.ps1 ./assistant-sandbox-cli-windows-amd64.exe
@@ -94,7 +109,8 @@ jobs:
         run: |
           sh tools/release/build-sdk-packages.sh dist/sdk python
           ASSISTANT_SANDBOX_BUNDLE="$(pwd -W)/assistant-sandbox-core-windows-amd64.bundle"
-          export ASSISTANT_SANDBOX_BUNDLE
+          ASSISTANT_SANDBOX_QEMU_ENGINE="$(pwd -W)/assistant-sandbox-engine-qemu-windows-amd64.tar.gz"
+          export ASSISTANT_SANDBOX_BUNDLE ASSISTANT_SANDBOX_QEMU_ENGINE
           python -m pip install --no-deps dist/sdk/*.whl
           python -m unittest discover -s sdk/python/tests
           npm test --prefix sdk/typescript

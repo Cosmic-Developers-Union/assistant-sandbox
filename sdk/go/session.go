@@ -67,6 +67,9 @@ func (r Runtime) Create(ctx context.Context, options Options, diagnostics io.Wri
 	if options.UpdateLayer == "" {
 		options.UpdateLayer = r.UpdateLayer
 	}
+	if options.QemuEngine == "" {
+		options.QemuEngine = r.QemuEngine
+	}
 	var handle *C.AsbSandbox
 	if err := launchConfig(r.Bundle, options, func(bundle, config *C.char) C.AsbError {
 		return C.asb_sandbox_start(bundle, config, &handle)

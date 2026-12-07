@@ -2,12 +2,13 @@
 
 use std::{
     collections::BTreeMap,
-    fs::File,
+    fs::{File, Metadata},
     io::{self, Read, Seek, SeekFrom, Write},
     path::Path,
 };
 
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 
 const MAGIC: &[u8; 8] = b"ASBPACK1";
 #[cfg(target_os = "linux")]
@@ -21,14 +22,17 @@ struct Entry {
 
 pub struct Assets {
     file: File,
+    pub cache_key: String,
     start: u64,
     entries: BTreeMap<String, Entry>,
 }
 
 impl Assets {
     pub fn open(path: &Path) -> io::Result<Self> {
-        let mut file = File::open(path)?;
-        let size = file.metadata()?.len();
+        let path = path.canonicalize()?;
+        let mut file = File::open(&path)?;
+        let metadata = file.metadata()?;
+        let size = metadata.len();
         let end = size.checked_sub(24).ok_or_else(invalid)?;
         let mut footer = [0; 24];
         file.seek(SeekFrom::Start(end))?;
@@ -60,6 +64,7 @@ impl Assets {
         }
         Ok(Self {
             file,
+            cache_key: file_key(&path, &metadata)?,
             start,
             entries,
         })
@@ -85,14 +90,6 @@ impl Assets {
             return Err(invalid());
         }
         Ok(output)
-    }
-
-    pub fn unpack_qemu(&self, directory: &Path) -> io::Result<()> {
-        let source = self.reader(self.entry("qemu_runtime")?)?;
-        let archive = flate2::read::GzDecoder::new(source);
-        let mut archive = tar::Archive::new(archive);
-        archive.set_preserve_permissions(false);
-        archive.unpack(directory)
     }
 
     pub fn copy_root(&self, mut output: impl Write) -> io::Result<()> {
@@ -149,6 +146,24 @@ impl Assets {
             .copied()
             .ok_or_else(|| io::Error::other(format!("missing asset {name}")))
     }
+}
+
+pub fn file_key(path: &Path, metadata: &Metadata) -> io::Result<String> {
+    let mut hash = Sha256::new();
+    hash.update(path.as_os_str().as_encoded_bytes());
+    hash.update(metadata.len().to_le_bytes());
+    hash.update(format!("{:?}", metadata.modified()?).as_bytes());
+    if let Ok(creation) = metadata.created() {
+        hash.update(format!("{creation:?}").as_bytes());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        hash.update(metadata.ino().to_le_bytes());
+        hash.update(metadata.ctime().to_le_bytes());
+        hash.update(metadata.ctime_nsec().to_le_bytes());
+    }
+    Ok(format!("{:x}", hash.finalize()))
 }
 
 #[cfg(target_os = "linux")]

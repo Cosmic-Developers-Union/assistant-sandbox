@@ -10,6 +10,10 @@ use assistant_sandbox_protocol::Launch;
 
 use crate::{assets::Assets, invalid};
 
+pub(super) fn prepare_qemu(bundle: Option<&Path>, engine: Option<&Path>) -> io::Result<()> {
+    qemu::prepare_cached(bundle, engine)
+}
+
 pub(super) fn run(
     assets: &Assets,
     launch: &Launch,
