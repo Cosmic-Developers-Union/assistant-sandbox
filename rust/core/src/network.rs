@@ -15,6 +15,18 @@ pub struct Network {
 }
 
 impl Network {
+    pub fn try_clone(&self) -> io::Result<Self> {
+        let preview = self
+            .preview
+            .iter()
+            .map(|(listener, guest)| Ok((listener.try_clone()?, *guest)))
+            .collect::<io::Result<_>>()?;
+        Ok(Self {
+            allow: self.allow.clone(),
+            preview,
+        })
+    }
+
     pub fn open(launch: &Launch) -> io::Result<Option<Self>> {
         if launch.allow_egress.is_empty() && launch.publish.is_empty() {
             return Ok(None);

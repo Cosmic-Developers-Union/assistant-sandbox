@@ -6,6 +6,10 @@ use std::{
     net::{Shutdown, TcpListener, TcpStream},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::Relaxed},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -53,7 +57,97 @@ pub(super) fn run(
     launch: &Launch,
     memory: u32,
     scratch: &Path,
+    mut console: crate::runtime::GuestIo,
+) -> io::Result<i32> {
+    let accelerator = Accelerator::select(
+        &std::env::var(ACCELERATOR_ENV).unwrap_or_default(),
+        cfg!(windows),
+    )?;
+    let network = Network::open(launch)?;
+    let mut attempt = Attempt::new(accelerator);
+    if accelerator != Accelerator::PreferWhpx {
+        return run_once(
+            assets,
+            launch,
+            memory,
+            scratch,
+            console,
+            network,
+            &mut attempt,
+        );
+    }
+
+    let first_console = crate::runtime::GuestIo {
+        input: console.input.try_clone()?,
+        output: console.output.try_clone()?,
+        diagnostics: console.diagnostics.try_clone()?,
+        stop: console.stop.clone(),
+    };
+    let first_network = network.as_ref().map(Network::try_clone).transpose()?;
+    let first = run_once(
+        assets,
+        launch,
+        memory,
+        scratch,
+        first_console,
+        first_network,
+        &mut attempt,
+    );
+    match first {
+        Err(error) if attempt.can_retry(&console.stop) => {
+            writeln!(
+                console.diagnostics,
+                "warning: WHPX unavailable: the virtual processor exited during startup; retrying with TCG."
+            )?;
+            let mut fallback = Attempt::new(Accelerator::Tcg);
+            run_once(
+                assets,
+                launch,
+                memory,
+                scratch,
+                console,
+                network,
+                &mut fallback,
+            )
+            .map_err(|fallback_error| {
+                io::Error::other(format!("{fallback_error}\nWHPX startup failure: {error}"))
+            })
+        }
+        result => result,
+    }
+}
+
+struct Attempt {
+    accelerator: Accelerator,
+    ready: bool,
+    whpx_failed: Arc<AtomicBool>,
+}
+
+impl Attempt {
+    fn new(accelerator: Accelerator) -> Self {
+        Self {
+            accelerator,
+            ready: false,
+            whpx_failed: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    fn can_retry(&self, stop: &AtomicBool) -> bool {
+        self.accelerator == Accelerator::PreferWhpx
+            && !self.ready
+            && self.whpx_failed.load(Relaxed)
+            && !stop.load(Relaxed)
+    }
+}
+
+fn run_once(
+    assets: &Assets,
+    launch: &Launch,
+    memory: u32,
+    scratch: &Path,
     console: crate::runtime::GuestIo,
+    network: Option<Network>,
+    attempt: &mut Attempt,
 ) -> io::Result<i32> {
     let crate::runtime::GuestIo {
         input: mut host_input,
@@ -61,10 +155,7 @@ pub(super) fn run(
         diagnostics,
         stop,
     } = console;
-    let accelerator = Accelerator::select(
-        &std::env::var(ACCELERATOR_ENV).unwrap_or_default(),
-        cfg!(windows),
-    )?;
+    let accelerator = attempt.accelerator;
     let mut host_diagnostics = diagnostics.try_clone()?;
     let startup_diagnostics = diagnostics.try_clone()?;
     let started = Instant::now();
@@ -83,7 +174,6 @@ pub(super) fn run(
         .as_deref()
         .map(workspace::open)
         .transpose()?;
-    let network = Network::open(launch)?;
     let work = tempfile::Builder::new()
         .prefix("assistant-qemu-")
         .tempdir_in(scratch)?;
@@ -213,8 +303,10 @@ pub(super) fn run(
     let mut child = Machine::spawn(command)?;
     trace("QEMU started");
     let qemu_log = child.0.stderr.take().unwrap();
-    let qemu_log =
-        thread::spawn(move || qemu_diagnostics(qemu_log, startup_diagnostics, accelerator));
+    let whpx_failed = attempt.whpx_failed.clone();
+    let qemu_log = thread::spawn(move || {
+        qemu_diagnostics(qemu_log, startup_diagnostics, accelerator, &whpx_failed)
+    });
     let mut kernel_log_worker = None;
     let result = (|| {
         let until = Instant::now() + BOOT_TIMEOUT;
@@ -257,9 +349,17 @@ pub(super) fn run(
             .get_ref()
             .set_read_timeout(Some(Duration::from_millis(200)))?;
         let outcome = (|| {
-            if line(&mut control, &mut child.0, Some(until), &stop)? != "READY" {
+            if line(
+                &mut control,
+                &mut child.0,
+                Some(until),
+                &stop,
+                &attempt.whpx_failed,
+            )? != "READY"
+            {
                 return Err(io::Error::other("QEMU guest did not become ready"));
             }
+            attempt.ready = true;
             trace("guest ready");
             if let Some(mut input) = input {
                 thread::spawn(move || {
@@ -271,7 +371,13 @@ pub(super) fn run(
                     }
                 });
             }
-            let status = line(&mut control, &mut child.0, None, &stop)?;
+            let status = line(
+                &mut control,
+                &mut child.0,
+                None,
+                &stop,
+                &attempt.whpx_failed,
+            )?;
             let code = status
                 .strip_prefix("EXIT ")
                 .and_then(|code| code.parse::<u8>().ok())
@@ -331,6 +437,7 @@ fn qemu_diagnostics(
     reader: impl Read,
     mut diagnostics: impl Write,
     accelerator: Accelerator,
+    whpx_failed: &AtomicBool,
 ) -> (Vec<u8>, bool) {
     const TCG_WARNING: &str =
         "warning: QEMU is using TCG software emulation; CPU-intensive workloads may be slower.";
@@ -352,9 +459,15 @@ fn qemu_diagnostics(
         .is_ok()
         && !line.is_empty()
     {
+        let text = String::from_utf8_lossy(&line);
+        let text = text.trim();
+        if accelerator != Accelerator::Tcg
+            && !fell_back
+            && text.contains("WHPX: Unexpected VP exit code")
+        {
+            whpx_failed.store(true, Relaxed);
+        }
         if accelerator == Accelerator::PreferWhpx && !fell_back {
-            let text = String::from_utf8_lossy(&line);
-            let text = text.trim();
             if let Some((_, reason)) = text.split_once("WHPX: ") {
                 whpx_error = Some(reason.to_owned());
             } else if whpx_error.is_none()
@@ -405,8 +518,12 @@ mod tests {
     fn warns_once_and_preserves_the_whpx_failure_reason() {
         let log = b"qemu: WHPX: No accelerator found\r\nqemu: failed to initialize whpx: No space left on device\r\nqemu: falling back to tcg\r\nqemu: falling back to tcg\r\n";
         let mut warnings = Vec::new();
-        let (captured, fell_back) =
-            qemu_diagnostics(&log[..], &mut warnings, Accelerator::PreferWhpx);
+        let (captured, fell_back) = qemu_diagnostics(
+            &log[..],
+            &mut warnings,
+            Accelerator::PreferWhpx,
+            &AtomicBool::new(false),
+        );
         assert_eq!(captured, log);
         assert!(fell_back);
         let warnings = String::from_utf8(warnings).unwrap();
@@ -418,7 +535,12 @@ mod tests {
     fn warns_when_tcg_is_selected_without_whpx() {
         let log = b"other QEMU diagnostic\n";
         let mut warnings = Vec::new();
-        let (_, fell_back) = qemu_diagnostics(&log[..], &mut warnings, Accelerator::Tcg);
+        let (_, fell_back) = qemu_diagnostics(
+            &log[..],
+            &mut warnings,
+            Accelerator::Tcg,
+            &AtomicBool::new(false),
+        );
         assert!(!fell_back);
         assert!(
             String::from_utf8(warnings)
@@ -427,9 +549,37 @@ mod tests {
         );
 
         let mut warnings = Vec::new();
-        let (_, fell_back) = qemu_diagnostics(&log[..], &mut warnings, Accelerator::PreferWhpx);
+        let (_, fell_back) = qemu_diagnostics(
+            &log[..],
+            &mut warnings,
+            Accelerator::PreferWhpx,
+            &AtomicBool::new(false),
+        );
         assert!(!fell_back);
         assert!(warnings.is_empty());
+    }
+
+    #[test]
+    fn retries_an_automatic_whpx_failure_only_before_the_guest_is_ready() {
+        let mut attempt = Attempt::new(Accelerator::PreferWhpx);
+        let stop = AtomicBool::new(false);
+        assert!(!attempt.can_retry(&stop));
+
+        let log = b"qemu: WHPX: Unexpected VP exit code 4\r\n";
+        qemu_diagnostics(
+            &log[..],
+            io::sink(),
+            attempt.accelerator,
+            &attempt.whpx_failed,
+        );
+        assert!(attempt.can_retry(&stop));
+        assert!(!attempt.can_retry(&AtomicBool::new(true)));
+
+        attempt.ready = true;
+        assert!(!attempt.can_retry(&stop));
+        attempt.ready = false;
+        attempt.accelerator = Accelerator::Whpx;
+        assert!(!attempt.can_retry(&stop));
     }
 }
 
@@ -739,10 +889,14 @@ fn line(
     reader: &mut BufReader<TcpStream>,
     child: &mut Child,
     deadline: Option<Instant>,
-    stop: &std::sync::atomic::AtomicBool,
+    stop: &AtomicBool,
+    whpx_failed: &AtomicBool,
 ) -> io::Result<String> {
     let mut data = Vec::new();
     loop {
+        if whpx_failed.load(Relaxed) {
+            return Err(io::Error::other("WHPX stopped running the guest"));
+        }
         let remaining = 32 - data.len();
         if remaining == 0 {
             return Err(io::Error::other("invalid QEMU control message"));
