@@ -32,7 +32,23 @@ kernel_make x86_64_defconfig
     --enable EXT4_FS --enable BTRFS_FS --enable OVERLAY_FS \
     --enable TMPFS --enable TMPFS_POSIX_ACL --enable UNIX98_PTYS \
     --enable NET_9P --enable NET_9P_FD --enable NET_9P_VIRTIO --enable 9P_FS
-kernel_make olddefconfig
-kernel_make -j"${JOBS:-4}" bzImage
-zstd -q -T1 -10 "$work/build/arch/x86/boot/bzImage" -o "$work/qemu-kernel-amd64.zst"
-mv "$work/qemu-kernel-amd64.zst" "$here/qemu-kernel-amd64.zst"
+build_kernel() {
+    kernel_make olddefconfig
+    kernel_make -j"${JOBS:-4}" bzImage
+    zstd -q -T1 -10 "$work/build/arch/x86/boot/bzImage" -o "$1"
+}
+
+if [ -n "${ASB_QEMU_COMPRESSION_PAIR:-}" ]; then
+    mkdir -p "$ASB_QEMU_COMPRESSION_PAIR"
+    export KBUILD_BUILD_VERSION=1 KBUILD_BUILD_TIMESTAMP='2026-01-01 00:00:00 UTC'
+    config=$work/source/scripts/config
+    "$config" --file "$work/build/.config" --enable KERNEL_GZIP --disable KERNEL_LZ4
+    build_kernel "$ASB_QEMU_COMPRESSION_PAIR/gzip.bzImage.zst"
+    cp "$work/build/.config" "$ASB_QEMU_COMPRESSION_PAIR/gzip.config"
+    "$config" --file "$work/build/.config" --disable KERNEL_GZIP --enable KERNEL_LZ4
+    build_kernel "$ASB_QEMU_COMPRESSION_PAIR/lz4.bzImage.zst"
+    cp "$work/build/.config" "$ASB_QEMU_COMPRESSION_PAIR/lz4.config"
+else
+    build_kernel "$work/qemu-kernel-amd64.zst"
+    mv "$work/qemu-kernel-amd64.zst" "$here/qemu-kernel-amd64.zst"
+fi

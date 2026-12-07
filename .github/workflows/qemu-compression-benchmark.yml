@@ -1,0 +1,96 @@
+# SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+name: QEMU kernel compression benchmark
+on:
+  push:
+    branches: [experiment/qemu-kernel-compression]
+permissions:
+  contents: read
+concurrency:
+  group: qemu-compression-benchmark
+  cancel-in-progress: true
+jobs:
+  build-kernels:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install kernel build tools
+        run: |
+          sudo sed -i 's|^URIs: .*|URIs: https://archive.ubuntu.com/ubuntu/|' /etc/apt/sources.list.d/ubuntu.sources
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential cpio flex libelf-dev libssl-dev lz4 zstd
+      - name: Build gzip and LZ4 from the same source tree
+        env:
+          ASB_QEMU_COMPRESSION_PAIR: ${{ runner.temp }}/compression-kernels
+        run: |
+          JOBS=$(nproc) sh guest/hostroot/build-qemu-kernel.sh
+          cd "$ASB_QEMU_COMPRESSION_PAIR"
+          diff -u gzip.config lz4.config || test "$?" -eq 1
+          for codec in gzip lz4; do
+            zstd -dc "$codec.bzImage.zst" > "$codec.bzImage"
+          done
+          python3 - <<'PY' > sizes.json
+          import json
+          import struct
+          from pathlib import Path
+          magics = {"gzip": b"\x1f\x8b", "lz4": b"\x02\x21\x4c\x18"}
+          sizes = {}
+          for codec, magic in magics.items():
+              path = Path(f"{codec}.bzImage")
+              kernel = path.read_bytes()
+              setup = (1 + (kernel[0x1f1] or 4)) * 512
+              offset, length = struct.unpack_from("<II", kernel, 0x248)
+              assert kernel[setup + offset:].startswith(magic), codec
+              sizes[codec] = {"bzimage_bytes": len(kernel), "payload_bytes": length,
+                              "bundle_member_bytes": path.with_suffix(".bzImage.zst").stat().st_size}
+          print(json.dumps(sizes, indent=2))
+          PY
+          cat sizes.json
+          rm gzip.bzImage lz4.bzImage
+      - uses: actions/upload-artifact@v4
+        with:
+          name: paired-guest-kernels
+          path: ${{ runner.temp }}/compression-kernels
+          compression-level: 0
+
+  benchmark-windows:
+    needs: build-kernels
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@v4
+        with:
+          name: paired-guest-kernels
+          path: kernels
+      - name: Fetch and verify the same published CLI, image and QEMU engine
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.4.7-preview.3 -R $env:GITHUB_REPOSITORY -D baseline `
+            -p assistant-sandbox-cli-windows-amd64.exe -p assistant-sandbox-core-windows-amd64.bundle `
+            -p assistant-sandbox-engine-qemu-windows-amd64.tar.gz -p SHA256SUMS
+          if ($LASTEXITCODE -ne 0) { throw 'Could not download baseline release assets' }
+          $checksums = @{}
+          Get-Content baseline/SHA256SUMS | ForEach-Object {
+            $hash, $name = $_ -split '\s+', 2
+            $checksums[$name] = $hash
+          }
+          Get-ChildItem baseline -File | Where-Object Name -ne SHA256SUMS | ForEach-Object {
+            if ((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash -ine $checksums[$_.Name]) {
+              throw "SHA-256 mismatch: $($_.Name)"
+            }
+          }
+          Get-CimInstance Win32_Processor | Select-Object Name, NumberOfCores, NumberOfLogicalProcessors | Format-List
+      - name: Measure alternating cold boots with prepared assets
+        env:
+          PYTHONUTF8: "1"
+        run: python tests/acceptance/qemu-compression-check.py baseline kernels results
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qemu-compression-results
+          path: results
