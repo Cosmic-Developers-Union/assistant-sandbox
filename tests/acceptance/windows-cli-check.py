@@ -5,6 +5,7 @@
 
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 from tempfile import TemporaryDirectory, TemporaryFile
@@ -54,6 +55,12 @@ if __name__ == "__main__":
         b"using WHPX hardware acceleration" in diagnostics
         or (b"TCG software emulation" in diagnostics and b"WHPX unavailable:" in diagnostics)
     ), diagnostics
+    host_times = []
+    for point in (b"starting QEMU", b"first kernel serial line received", b"initramfs entry received", b"guest ready"):
+        matches = re.findall(rb"debug: qemu \+([0-9.]+)s " + point, diagnostics)
+        assert matches, (point, diagnostics)
+        host_times.append(float(matches[-1]))
+    assert host_times == sorted(host_times), (host_times, diagnostics)
     for phase in (
         b"initramfs entry", b"base root mounted", b"overlay root mounted",
         b"guest shell entered", b"workspace setup complete", b"APT relay ready",

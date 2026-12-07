@@ -99,7 +99,10 @@ pub(super) fn run(
                 console.diagnostics,
                 "warning: WHPX unavailable: the virtual processor exited during startup; retrying with TCG."
             )?;
-            let mut fallback = Attempt::new(Accelerator::Tcg);
+            let mut fallback = Attempt {
+                started: attempt.started,
+                ..Attempt::new(Accelerator::Tcg)
+            };
             run_once(
                 assets,
                 launch,
@@ -119,6 +122,7 @@ pub(super) fn run(
 
 struct Attempt {
     accelerator: Accelerator,
+    started: Instant,
     ready: bool,
     whpx_failed: Arc<AtomicBool>,
 }
@@ -127,6 +131,7 @@ impl Attempt {
     fn new(accelerator: Accelerator) -> Self {
         Self {
             accelerator,
+            started: Instant::now(),
             ready: false,
             whpx_failed: Arc::new(AtomicBool::new(false)),
         }
@@ -158,7 +163,7 @@ fn run_once(
     let accelerator = attempt.accelerator;
     let mut host_diagnostics = diagnostics.try_clone()?;
     let startup_diagnostics = diagnostics.try_clone()?;
-    let started = Instant::now();
+    let started = attempt.started;
     let mut trace = |message: &str| {
         if launch.debug {
             let _ = writeln!(
@@ -238,6 +243,13 @@ fn run_once(
     trace("guest initramfs ready");
 
     let terminal = launch.mode == Mode::Terminal;
+    let mut kernel_args = String::from("rdinit=/init console=ttyS1 panic=-1 printk.time=1");
+    if launch.debug {
+        // The second legacy serial port is also wired to the kernel log socket.
+        kernel_args.push_str(" loglevel=6 earlycon=uart8250,io,0x2f8,115200n8");
+    } else {
+        kernel_args.push_str(" loglevel=4");
+    }
     let mut command = Command::new(&program);
     command
         .current_dir(path)
@@ -263,7 +275,7 @@ fn run_once(
             "-initrd",
             "guest.cpio",
             "-append",
-            "rdinit=/init console=ttyS1 panic=-1 loglevel=4 printk.time=1",
+            &kernel_args,
             "-device",
             "virtio-serial-pci,id=ports",
         ])
@@ -312,7 +324,11 @@ fn run_once(
     let result = (|| {
         let until = Instant::now() + BOOT_TIMEOUT;
         let kernel_log = kernel_log.connect(&mut child.0, until, &stop)?;
-        kernel_log_worker = Some(thread::spawn(move || collect_log(kernel_log)));
+        let kernel_diagnostics = launch.debug.then(|| diagnostics.try_clone()).transpose()?;
+        kernel_log_worker = Some(thread::spawn(move || match kernel_diagnostics {
+            Some(diagnostics) => trace_kernel_log(kernel_log, diagnostics, started),
+            None => collect_log(kernel_log),
+        }));
         let stdout = stdout.connect(&mut child.0, until, &stop)?;
         let stderr = stderr.connect(&mut child.0, until, &stop)?;
         let mut control = BufReader::new(control.connect(&mut child.0, until, &stop)?);
@@ -418,14 +434,12 @@ fn run_once(
     }
     let kernel_log =
         kernel_log_worker.map_or_else(Vec::new, |worker| worker.join().unwrap_or_default());
-    let kernel_log = String::from_utf8_lossy(&kernel_log);
-    let kernel_details = if launch.debug {
-        print_guest_phases(&kernel_log, &mut host_diagnostics)?
-    } else {
-        kernel_log.into_owned()
-    };
     if launch.debug || result.is_err() {
-        let details = format!("{}{}", String::from_utf8_lossy(&qemu_log), kernel_details);
+        let details = format!(
+            "{}{}",
+            String::from_utf8_lossy(&qemu_log),
+            String::from_utf8_lossy(&kernel_log)
+        );
         if !details.trim().is_empty() {
             if let Err(error) = result {
                 return Err(io::Error::other(format!("{error}\n{}", details.trim_end())));
@@ -436,30 +450,57 @@ fn run_once(
     result
 }
 
-fn print_guest_phases(log: &str, mut diagnostics: impl Write) -> io::Result<String> {
-    let mut details = String::new();
-    let mut previous = 0.0;
-    for line in log.lines() {
-        if let Some((time, phase)) = guest_phase(line) {
-            let gap_ms = (time - previous) * 1000.0;
-            writeln!(
-                diagnostics,
-                "debug: guest +{time:.3}s ({gap_ms:+.1} ms) {phase}"
-            )?;
-            previous = time;
-        } else {
-            details.push_str(line);
-            details.push('\n');
+fn trace_kernel_log(reader: impl Read, mut diagnostics: impl Write, started: Instant) -> Vec<u8> {
+    let mut reader = BufReader::new(reader);
+    let mut line = Vec::new();
+    let mut log = Vec::new();
+    let mut first = true;
+    let mut previous_phase = 0.0;
+    while reader
+        .by_ref()
+        .take(8192)
+        .read_until(b'\n', &mut line)
+        .is_ok()
+        && !line.is_empty()
+    {
+        let received = started.elapsed().as_secs_f64();
+        let text = String::from_utf8_lossy(&line);
+        if let Some((guest_time, message)) = kernel_log_entry(text.trim_end()) {
+            if first {
+                first = false;
+                let _ = diagnostics.write_all(format!(
+                    "debug: qemu +{received:.3}s first kernel serial line received (guest +{guest_time:.3}s)\n"
+                ).as_bytes());
+            }
+            if let Some(phase) = message.strip_prefix("assistant-boot: ") {
+                if phase == "initramfs entry" {
+                    let _ = diagnostics.write_all(
+                        format!("debug: qemu +{received:.3}s initramfs entry received\n")
+                            .as_bytes(),
+                    );
+                }
+                let gap_ms = (guest_time - previous_phase) * 1000.0;
+                let _ = diagnostics.write_all(format!(
+                    "debug: guest +{guest_time:.3}s ({gap_ms:+.1} ms) {phase} [host +{received:.3}s]\n"
+                ).as_bytes());
+                previous_phase = guest_time;
+                line.clear();
+                continue;
+            }
         }
+        log.extend_from_slice(&line);
+        if log.len() > 64 << 10 {
+            log.drain(..log.len() - (64 << 10));
+        }
+        line.clear();
     }
-    Ok(details)
+    log
 }
 
-fn guest_phase(line: &str) -> Option<(f64, &str)> {
+fn kernel_log_entry(line: &str) -> Option<(f64, &str)> {
     let (stamp, message) = line.trim_start().strip_prefix('[')?.split_once(']')?;
-    let phase = message.trim_start().strip_prefix("assistant-boot: ")?;
     let time: f64 = stamp.trim().parse().ok()?;
-    time.is_finite().then_some((time, phase))
+    time.is_finite().then_some((time, message.trim_start()))
 }
 
 fn qemu_diagnostics(
@@ -526,13 +567,16 @@ mod tests {
 
     #[test]
     fn reports_guest_phase_deltas_and_preserves_kernel_diagnostics() {
-        let log = "[    1.000000] assistant-boot: initramfs entry\r\n\
+        let log = "firmware\r\n[    0.000000] Linux version 6.12\r\n\
+                   [    1.000000] assistant-boot: initramfs entry\r\n\
                    [    1.025000] assistant-boot: base root mounted\r\n\
                    [    2.001000] reboot: Power down\r\n";
         let mut debug = Vec::new();
-        let details = print_guest_phases(log, &mut debug).unwrap();
-        assert_eq!(details, "[    2.001000] reboot: Power down\n");
+        let details = trace_kernel_log(log.as_bytes(), &mut debug, Instant::now());
+        assert_eq!(details, b"firmware\r\n[    0.000000] Linux version 6.12\r\n[    2.001000] reboot: Power down\r\n");
         let debug = String::from_utf8(debug).unwrap();
+        assert!(debug.contains("first kernel serial line received (guest +0.000s)"));
+        assert!(debug.contains("initramfs entry received"));
         assert!(debug.contains("guest +1.000s (+1000.0 ms) initramfs entry"));
         assert!(debug.contains("guest +1.025s (+25.0 ms) base root mounted"));
     }
