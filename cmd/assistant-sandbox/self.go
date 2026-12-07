@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -23,17 +24,62 @@ func newSelfCommand() *cobra.Command {
 	parent := &cobra.Command{Use: "self", Short: "Manage the standalone CLI"}
 	cmd := &cobra.Command{Use: "update", Aliases: []string{"upgrade"}, Short: "Update the standalone CLI", Args: cobra.NoArgs}
 	requested := cmd.Flags().String("version", "", "install a specific GitHub release tag")
+	preview := cmd.Flags().Bool("preview", false, "install the latest preview release")
 	assets := cmd.Flags().String("asset-dir", "", "use local release assets and SHA256SUMS")
-	cmd.MarkFlagsMutuallyExclusive("version", "asset-dir")
+	cmd.MarkFlagsMutuallyExclusive("version", "preview", "asset-dir")
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
 		executable, err := standaloneExecutable()
 		if err != nil {
 			return err
 		}
-		return updateStandalone(cmd.Context(), executable, *requested, *assets, cmd.OutOrStdout(), cmd.ErrOrStderr())
+		tag := *requested
+		if *preview {
+			repository, err := releaseRepositoryFor(filepath.Dir(executable))
+			if err != nil {
+				return err
+			}
+			tag, err = latestPreview(cmd.Context(), "https://api.github.com/repos/"+repository+"/releases?per_page=100")
+			if err != nil {
+				return err
+			}
+		}
+		return updateStandalone(cmd.Context(), executable, tag, *assets, cmd.OutOrStdout(), cmd.ErrOrStderr())
 	}
 	parent.AddCommand(cmd)
 	return parent
+}
+
+func latestPreview(ctx context.Context, endpoint string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return "", err
+	}
+	request.Header.Set("Accept", "application/vnd.github+json")
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		return "", fmt.Errorf("look up preview releases: %w", err)
+	}
+	defer func() { _ = response.Body.Close() }()
+	if response.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("look up preview releases: HTTP %s", response.Status)
+	}
+	var releases []struct {
+		Tag        string `json:"tag_name"`
+		Prerelease bool   `json:"prerelease"`
+		Draft      bool   `json:"draft"`
+	}
+	if err := json.NewDecoder(io.LimitReader(response.Body, 8<<20)).Decode(&releases); err != nil {
+		return "", fmt.Errorf("decode preview releases: %w", err)
+	}
+	for _, release := range releases {
+		if release.Prerelease && !release.Draft && releaseTag.MatchString(release.Tag) &&
+			strings.Contains(release.Tag, "-preview.") {
+			return release.Tag, nil
+		}
+	}
+	return "", errors.New("no published preview release found")
 }
 
 func standaloneExecutable() (string, error) {

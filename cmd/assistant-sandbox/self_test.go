@@ -6,12 +6,30 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 )
+
+func TestLatestPreviewSkipsStableAndDraftReleases(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `[
+			{"tag_name":"v0.4.8","prerelease":false},
+			{"tag_name":"v0.4.8-preview.2","prerelease":true,"draft":true},
+			{"tag_name":"v0.4.8-preview.1","prerelease":true},
+			{"tag_name":"v0.4.7-preview.1","prerelease":true}
+		]`)
+	}))
+	defer server.Close()
+	tag, err := latestPreview(t.Context(), server.URL)
+	if err != nil || tag != "v0.4.8-preview.1" {
+		t.Fatalf("preview tag = %q, err = %v", tag, err)
+	}
+}
 
 func TestStandaloneUpdateWithCLIOnly(t *testing.T) {
 	t.Setenv("ASSISTANT_SANDBOX_RELEASE_REPOSITORY", "")

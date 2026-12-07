@@ -101,6 +101,10 @@ pub fn write(
     }
     image.add("dev/ubda", 0o060600, 98, 0, &[])?;
     image.add("dev/ubdb", 0o060600, 98, 16, &[])?;
+    let trace = launch.debug && matches!(machine, Machine::Qemu { .. });
+    if trace {
+        image.add("dev/kmsg", 0o020600, 1, 11, &[])?;
+    }
     #[cfg(target_os = "linux")]
     if launch.update_layer.is_some() && matches!(machine, Machine::Uml) {
         let index = mounts.len() + 2;
@@ -118,6 +122,7 @@ pub fn write(
     }
 
     let mut init = String::from("#!/bin/busybox sh\nset -e\n");
+    phase(&mut init, trace, "initramfs entry");
     let drive = match machine {
         #[cfg(target_os = "linux")]
         Machine::Uml => "ubd",
@@ -126,12 +131,15 @@ pub fn write(
             "vd"
         }
     };
+    phase(&mut init, trace, "early device mount ready");
     writeln!(
         init,
         "/bin/busybox mount -t ext4 -o ro,noload /dev/{drive}a /lower"
     )
     .unwrap();
+    phase(&mut init, trace, "base root mounted");
     init.push_str(include_str!("shell-defaults.sh"));
+    phase(&mut init, trace, "shell defaults ready");
     match filesystem {
         "btrfs" | "auto" => {
             if filesystem == "auto" {
@@ -146,20 +154,25 @@ pub fn write(
             writeln!(init, "/bin/busybox mount -t ext4 /dev/{drive}b /state\nupper=/state/upper\nwork=/state/work").unwrap();
         }
     }
+    phase(&mut init, trace, "writable system layer mounted");
     init.push_str("layers=/defaults:/lower\nagent=/assistant-agent\n");
     if launch.update_layer.is_some() {
         let letter = (b'c' + mounts.len() as u8) as char;
         writeln!(init, "/bin/busybox mount -t ext4 -o ro,noload /dev/{drive}{letter} /updates 2>/dev/null || /bin/busybox mount -t btrfs -o ro,nologreplay,subvolid=5 /dev/{drive}{letter} /updates").unwrap();
         init.push_str("updates=/updates/upper\n[ -d \"$updates\" ] || updates=/updates/assistant-system/upper\n[ -d \"$updates\" ]\nlayers=/defaults:$updates:/lower\nif [ -x \"$updates/usr/lib/assistant-sandbox/guest-agent\" ]; then\n    agent=$updates/usr/lib/assistant-sandbox/guest-agent\nfi\n");
+        phase(&mut init, trace, "APT update layer mounted");
     }
     init.push_str("/bin/busybox mkdir -p \"$upper\" \"$work\"\n/bin/busybox mount -t overlay -o lowerdir=$layers,upperdir=$upper,workdir=$work overlay /root\n");
+    phase(&mut init, trace, "overlay root mounted");
     init.push_str(include_str!("init.sh"));
+    phase(&mut init, trace, "guest bootstrap files ready");
+    init.push_str("exec /bin/busybox switch_root /root /bin/sh /run/assistant-sandbox/session\n");
     image.add(
         "assistant-session",
         0o100600,
         0,
         0,
-        session(machine, launch, mounts, imported.is_some()).as_bytes(),
+        session(machine, launch, mounts, imported.is_some(), trace).as_bytes(),
     )?;
     image.add("init", 0o100755, 0, 0, init.as_bytes())?;
     image.add("TRAILER!!!", 0, 0, 0, &[])?;
@@ -171,6 +184,7 @@ fn session(
     launch: &Launch,
     mounts: &[(&str, &str)],
     migration: bool,
+    trace: bool,
 ) -> String {
     let shell = match launch.shell {
         Shell::Bash => "/bin/bash",
@@ -185,7 +199,10 @@ fn session(
     } else {
         "dumb"
     };
-    let mut script = String::from(include_str!("session.sh"));
+    let mut script = String::from("set -e\n");
+    phase(&mut script, trace, "guest shell entered");
+    script.push_str(include_str!("session.sh"));
+    phase(&mut script, trace, "guest system mounts ready");
     let (drive, tty) = match machine {
         #[cfg(target_os = "linux")]
         Machine::Uml => {
@@ -197,6 +214,7 @@ fn session(
             ("vd", "/dev/ttyS0")
         }
     };
+    phase(&mut script, trace, "virtio ports ready");
     writeln!(script, "export PS1={}", quote(SHELL_PROMPT)).unwrap();
     writeln!(script, "export SHELL={} TERM={}", quote(shell), quote(term)).unwrap();
     if launch.directory.is_some() {
@@ -217,6 +235,7 @@ fn session(
         )
         .unwrap();
     }
+    phase(&mut script, trace, "workspace setup complete");
     if !mounts.iter().any(|(target, _)| *target == "/tmp") {
         script.push_str("bb mount -t tmpfs -o mode=1777,nosuid,nodev tmpfs /tmp\n");
     }
@@ -234,8 +253,14 @@ fn session(
             .unwrap();
         }
     }
+    if !mounts.is_empty() {
+        phase(&mut script, trace, "data volumes mounted");
+    }
     script.push_str("bb mkdir -p \"$XDG_CONFIG_HOME\" \"$XDG_DATA_HOME\" \"$XDG_STATE_HOME/bash\" \"$XDG_CACHE_HOME\"\n");
-    script.push_str("bb ip link set lo up\n/run/assistant-sandbox/agent --apt &\nwhile [ ! -f /run/assistant-sandbox/apt-ready ]; do kill -0 \"$!\" || exit 125; bb sleep 0.02; done\nexport http_proxy=http://127.0.0.1:18443\n");
+    script.push_str("bb ip link set lo up\n");
+    phase(&mut script, trace, "loopback ready");
+    script.push_str("/run/assistant-sandbox/agent --apt &\nwhile [ ! -f /run/assistant-sandbox/apt-ready ]; do kill -0 \"$!\" || exit 125; bb sleep 0.02; done\nexport http_proxy=http://127.0.0.1:18443\n");
+    phase(&mut script, trace, "APT relay ready");
     script.push_str("export no_proxy=127.0.0.1,localhost,::1 NO_PROXY=127.0.0.1,localhost,::1\n");
     if !launch.allow_egress.is_empty() {
         script.push_str("export ASSISTANT_SANDBOX_HTTPS=1 https_proxy=http://127.0.0.1:18444 HTTPS_PROXY=http://127.0.0.1:18444\n");
@@ -250,6 +275,7 @@ fn session(
         };
         writeln!(script, "/run/assistant-sandbox/agent --network {token} &").unwrap();
         script.push_str("while [ ! -f /run/assistant-sandbox/network-ready ]; do kill -0 \"$!\" || exit 125; bb sleep 0.02; done\n");
+        phase(&mut script, trace, "network relay ready");
     }
     if launch.mode != Mode::Terminal {
         script.push_str("export DEBIAN_FRONTEND=noninteractive\n");
@@ -271,7 +297,9 @@ fn session(
     } else {
         ""
     };
-    writeln!(script, "cd {WORKSPACE}\nprintf 'READY\\n' >\"$control\"").unwrap();
+    writeln!(script, "cd {WORKSPACE}").unwrap();
+    phase(&mut script, trace, "guest control channel ready");
+    script.push_str("printf 'READY\\n' >\"$control\"\n");
     if migration {
         script.push_str("IFS= read -r activation <\"$control\"\n[ \"$activation\" = COMMITTED ]\n");
     }
@@ -298,6 +326,18 @@ fn session(
     }
     script.push_str("bb poweroff -f\n");
     script
+}
+
+fn phase(script: &mut String, enabled: bool, label: &str) {
+    if enabled {
+        // Kernel log timestamps provide the guest clock without spawning a timer process.
+        writeln!(
+            script,
+            "printf '<3>assistant-boot: %s\\n' {} 2>/dev/null >/dev/kmsg || :",
+            quote(label)
+        )
+        .unwrap();
+    }
 }
 
 fn quote(value: &str) -> String {

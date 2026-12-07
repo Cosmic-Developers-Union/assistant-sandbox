@@ -24,6 +24,10 @@ jobs:
           GUEST_BUNDLE_RELEASE_TAG: ${{ vars.GUEST_BUNDLE_RELEASE_TAG }}
           REFRESH_GUEST_BUNDLE: ${{ vars.REFRESH_GUEST_BUNDLE }}
         run: |
+          if ! [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-preview\.[0-9]+)?$ ]]; then
+            echo "Use vMAJOR.MINOR.PATCH for stable, or vMAJOR.MINOR.PATCH-preview.N for preview." >&2
+            exit 1
+          fi
           tag=$(sh tools/release/select-bundle-tag.sh "$BUNDLE_REPOSITORY" "$GITHUB_REF_NAME")
           printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
 
@@ -105,9 +109,13 @@ jobs:
             jq -sc --arg tag "$RELEASE_TAG" 'map(.[]) | map(select(.tag_name == $tag))')
           mapfile -t assets < <(awk '{print "dist/" $2}' dist/SHA256SUMS)
           assets+=(dist/SHA256SUMS)
+          preview_flags=()
+          if [[ "$RELEASE_TAG" == *-preview.* ]]; then
+            preview_flags+=(--prerelease)
+          fi
           if [ "$release" = '[]' ]; then
             gh release create "$RELEASE_TAG" "${assets[@]}" \
-              --verify-tag --generate-notes --draft
+              --verify-tag --generate-notes --draft "${preview_flags[@]}"
           else
             if ! jq -e --arg tag "$RELEASE_TAG" '
               length == 1 and .[0].draft and .[0].tag_name == $tag
@@ -141,6 +149,7 @@ jobs:
           name: release-download-verification
           path: ${{ runner.temp }}/release-pty/
       - name: Stage registry artifacts from the verified release
+        if: ${{ !contains(github.ref_name, '-preview.') }}
         run: |
           download="$RUNNER_TEMP/release-download"
           version=${GITHUB_REF_NAME#v}
@@ -148,17 +157,34 @@ jobs:
           cp -- "$download"/*-manylinux_2_28_x86_64.whl verified-sdk/pypi/
           cp -- "$download/assistant-sandbox-$version.tgz" verified-sdk/npm/
       - uses: actions/upload-artifact@v4
+        if: ${{ !contains(github.ref_name, '-preview.') }}
         with:
           name: verified-sdk
           path: verified-sdk
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
+        if: ${{ !contains(github.ref_name, '-preview.') }}
         with:
           name: verified-guest-deb
           path: dist/assistant-sandbox-guest-agent-amd64.deb
           if-no-files-found: error
 
+  publish-preview:
+    if: ${{ contains(github.ref_name, '-preview.') }}
+    runs-on: ubuntu-latest
+    needs: release
+    permissions:
+      contents: write
+    steps:
+      - name: Publish the verified preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: gh release edit "$RELEASE_TAG" --draft=false --prerelease --latest=false
+
   apt-index:
+    if: ${{ !contains(github.ref_name, '-preview.') }}
     runs-on: ubuntu-latest
     needs: release
     steps:

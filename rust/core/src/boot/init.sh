@@ -15,4 +15,3 @@ fi
 /bin/busybox mkdir -p /root/run/terminfo/x
 /bin/busybox cp /xterm-ghostty /root/run/terminfo/x/xterm-ghostty
 export TERMINFO_DIRS=/run/terminfo:
-exec /bin/busybox switch_root /root /bin/sh /run/assistant-sandbox/session

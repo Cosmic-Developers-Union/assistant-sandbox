@@ -235,6 +235,7 @@ fn run_once(
         &mounts,
         None,
     )?;
+    trace("guest initramfs ready");
 
     let terminal = launch.mode == Mode::Terminal;
     let mut command = Command::new(&program);
@@ -262,7 +263,7 @@ fn run_once(
             "-initrd",
             "guest.cpio",
             "-append",
-            "rdinit=/init console=ttyS1 panic=-1 loglevel=4",
+            "rdinit=/init console=ttyS1 panic=-1 loglevel=4 printk.time=1",
             "-device",
             "virtio-serial-pci,id=ports",
         ])
@@ -417,12 +418,14 @@ fn run_once(
     }
     let kernel_log =
         kernel_log_worker.map_or_else(Vec::new, |worker| worker.join().unwrap_or_default());
+    let kernel_log = String::from_utf8_lossy(&kernel_log);
+    let kernel_details = if launch.debug {
+        print_guest_phases(&kernel_log, &mut host_diagnostics)?
+    } else {
+        kernel_log.into_owned()
+    };
     if launch.debug || result.is_err() {
-        let details = format!(
-            "{}{}",
-            String::from_utf8_lossy(&qemu_log),
-            String::from_utf8_lossy(&kernel_log)
-        );
+        let details = format!("{}{}", String::from_utf8_lossy(&qemu_log), kernel_details);
         if !details.trim().is_empty() {
             if let Err(error) = result {
                 return Err(io::Error::other(format!("{error}\n{}", details.trim_end())));
@@ -431,6 +434,32 @@ fn run_once(
         }
     }
     result
+}
+
+fn print_guest_phases(log: &str, mut diagnostics: impl Write) -> io::Result<String> {
+    let mut details = String::new();
+    let mut previous = 0.0;
+    for line in log.lines() {
+        if let Some((time, phase)) = guest_phase(line) {
+            let gap_ms = (time - previous) * 1000.0;
+            writeln!(
+                diagnostics,
+                "debug: guest +{time:.3}s ({gap_ms:+.1} ms) {phase}"
+            )?;
+            previous = time;
+        } else {
+            details.push_str(line);
+            details.push('\n');
+        }
+    }
+    Ok(details)
+}
+
+fn guest_phase(line: &str) -> Option<(f64, &str)> {
+    let (stamp, message) = line.trim_start().strip_prefix('[')?.split_once(']')?;
+    let phase = message.trim_start().strip_prefix("assistant-boot: ")?;
+    let time: f64 = stamp.trim().parse().ok()?;
+    time.is_finite().then_some((time, phase))
 }
 
 fn qemu_diagnostics(
@@ -494,6 +523,19 @@ fn qemu_diagnostics(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reports_guest_phase_deltas_and_preserves_kernel_diagnostics() {
+        let log = "[    1.000000] assistant-boot: initramfs entry\r\n\
+                   [    1.025000] assistant-boot: base root mounted\r\n\
+                   [    2.001000] reboot: Power down\r\n";
+        let mut debug = Vec::new();
+        let details = print_guest_phases(log, &mut debug).unwrap();
+        assert_eq!(details, "[    2.001000] reboot: Power down\n");
+        let debug = String::from_utf8(debug).unwrap();
+        assert!(debug.contains("guest +1.000s (+1000.0 ms) initramfs entry"));
+        assert!(debug.contains("guest +1.025s (+25.0 ms) base root mounted"));
+    }
 
     #[test]
     fn prefers_whpx_only_on_windows() {

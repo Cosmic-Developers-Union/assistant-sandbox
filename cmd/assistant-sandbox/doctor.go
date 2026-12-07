@@ -71,12 +71,17 @@ func newDoctorCommand() *cobra.Command {
 		}
 		_, _ = fmt.Fprintln(stdout, "Checking guest startup and Bash execution...")
 		var output sync.Mutex
+		started := time.Now()
 		guest, err := r.Create(ctx, sandbox.Options{
 			Engine: selected, Directory: workspace, ReadOnly: workspace != "",
 			MemoryMiB: memoryBytes >> 20, Debug: *debug,
 		}, lockedWriter{mu: &output, writer: stderr})
 		if err != nil {
 			return 1, fmt.Errorf("guest startup (%s): check the guest bundle and available memory; try doctor --memory 768m --debug: %w", selected, err)
+		}
+		if *debug {
+			_, _ = fmt.Fprintf(lockedWriter{mu: &output, writer: stderr},
+				"debug: doctor +%.3fs guest agent protocol ready\n", time.Since(started).Seconds())
 		}
 		_, _ = fmt.Fprintln(stdout, "[ok] Guest startup: command channel ready")
 		probeErr := doctorGuest(ctx, guest, stderr, &output)

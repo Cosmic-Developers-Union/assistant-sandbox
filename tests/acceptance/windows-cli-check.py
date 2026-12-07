@@ -54,6 +54,12 @@ if __name__ == "__main__":
         b"using WHPX hardware acceleration" in diagnostics
         or (b"TCG software emulation" in diagnostics and b"WHPX unavailable:" in diagnostics)
     ), diagnostics
+    for phase in (
+        b"initramfs entry", b"base root mounted", b"overlay root mounted",
+        b"guest shell entered", b"workspace setup complete", b"APT relay ready",
+        b"guest control channel ready",
+    ):
+        assert any(b"debug: guest" in line and phase in line for line in diagnostics.splitlines()), diagnostics
     check(
         binary, ["-c", "printf tcg-ok", "--memory", "768m"], b"tcg-ok",
         expected_stderr=b"TCG software emulation",

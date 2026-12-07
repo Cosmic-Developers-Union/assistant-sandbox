@@ -1,7 +1,5 @@
-#!/bin/busybox sh
 # SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
-set -e
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin
 export HOME=/root LANG=C.UTF-8 LC_ALL=C.UTF-8 USER=root LOGNAME=root TMPDIR=/tmp
 export XDG_CONFIG_HOME=/root/.config XDG_DATA_HOME=/root/.local/share
